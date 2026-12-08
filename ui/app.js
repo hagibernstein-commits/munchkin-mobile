@@ -44,6 +44,7 @@ let state = null;
 let screen = 'home'; // 'home' | 'setup' | 'pass' | 'game' | 'tutorial' | 'settings'
 let modal = null; // null | { type, ... }
 let activeHumanViewIdx = null;
+let acknowledgedHumanIdx = null;
 let sellSelection = new Set();
 let interfereTimer = null;
 let interfereProgress = 100;
@@ -137,6 +138,7 @@ function scheduleBotIfNeeded() {
     botTimer = setTimeout(() => {
       runBotStep(state);
       saveGame();
+      maybePassPhone();
       render();
       scheduleBotIfNeeded();
     }, 850);
@@ -167,9 +169,19 @@ function scheduleBotIfNeeded() {
 }
 
 function maybePassPhone() {
-  const humanCount = state.players.filter(p => p.type === 'human').length;
+  if (!state || state.phase === PHASES.GAME_OVER) {
+    screen = 'game';
+    return;
+  }
   const cur = state.players[state.currentPlayerIndex];
-  if (humanCount > 1 && cur.type === 'human' && activeHumanViewIdx !== state.currentPlayerIndex) {
+  if (cur.type !== 'human') {
+    activeHumanViewIdx = null;
+    acknowledgedHumanIdx = null;
+    screen = 'game';
+    return;
+  }
+  if (acknowledgedHumanIdx !== state.currentPlayerIndex) {
+    activeHumanViewIdx = null;
     screen = 'pass';
   } else {
     activeHumanViewIdx = state.currentPlayerIndex;
@@ -289,6 +301,7 @@ function renderSetup() {
         <div class="row-gap">
           <button class="btn-sm ${setupConfig.targetLevel === 10 ? 'btn-primary' : ''}" id="mode-full">${t('fullGame')}</button>
           <button class="btn-sm ${setupConfig.targetLevel === 7 ? 'btn-primary' : ''}" id="mode-short">${t('shortGame')}</button>
+          <button class="btn-sm ${setupConfig.targetLevel === 5 ? 'btn-primary' : ''}" id="mode-quick">${settings.lang === 'he' ? 'מהיר (דרגה 5)' : 'Quick (Lv 5)'}</button>
         </div>
         <div style="font-weight:800; margin-top:4px;">${t('optionalRules')}</div>
         <label><input type="checkbox" id="opt-listen" ${setupConfig.listenAtDoor ? 'checked' : ''} /> ${t('listenAtDoor')}</label>
@@ -362,6 +375,7 @@ function renderGame() {
   if (state.phase === PHASES.GAME_OVER) return renderGameOver();
 
   const cur = state.players[state.currentPlayerIndex];
+  const isBotTurn = cur.type !== 'human' && activeHumanViewIdx === null;
   const viewIdx = activeHumanViewIdx !== null && state.players[activeHumanViewIdx]?.type === 'human'
     ? activeHumanViewIdx
     : state.currentPlayerIndex;
@@ -395,6 +409,19 @@ function renderGame() {
     [PHASES.LOOT_BODY]: t('phaseLootBody')
   }[state.phase] || '';
 
+  const badStuffHtml = state.lastBadStuff ? `
+    <div class="panel" style="background:#fee2e2; border-color:var(--crimson); padding:8px 10px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; font-weight:800; color:var(--crimson);">
+        <span>⚠️ ${settings.lang === 'he' ? 'תוצאה רעה' : 'Bad Stuff'}: ${state.lastBadStuff.playerName} (${state.lastBadStuff.roll})</span>
+        <button class="btn-sm" id="btn-dismiss-badstuff" style="min-height:26px; padding:2px 8px;">✕</button>
+      </div>
+      <div style="font-size:0.85rem; margin-top:2px;">
+        <strong>${settings.lang === 'he' ? state.lastBadStuff.monsterHe : state.lastBadStuff.monsterEn}:</strong>
+        ${settings.lang === 'he' ? state.lastBadStuff.detailHe : state.lastBadStuff.detailEn}
+      </div>
+    </div>
+  ` : '';
+
   let centerHtml = '';
   if (state.phase === PHASES.COMBAT && state.combat) {
     centerHtml = renderCombatArena(isMyTurn);
@@ -411,20 +438,26 @@ function renderGame() {
   // Viewer gear strip
   const gearHtml = viewer.items.length
     ? viewer.items.map(it => `
-        <span class="gear-pill ${it.equipped ? 'equipped' : 'unequipped'}" data-gear-uid="${it.card.uid}">
+        <span class="gear-pill ${it.equipped ? 'equipped' : 'unequipped'}" ${!isBotTurn ? `data-gear-uid="${it.card.uid}"` : ''}>
           ${it.equipped ? '✅' : '🎒'} ${txt(it.card.name)} ${it.card.bonus ? `+${it.card.bonus}` : ''}
         </span>
       `).join('')
     : `<span class="text-muted">${settings.lang === 'he' ? 'אין פריטים על השולחן' : 'No items on table'}</span>`;
 
-  // Viewer hand
-  const handHtml = viewer.hand.map(c => `
-    <div class="hand-card type-${c.type}" data-hand-uid="${c.uid}">
-      <div class="hand-card-title">${txt(c.name)}</div>
-      <div style="width:42px; margin:2px auto;">${getCardSvg(c.art, c.type)}</div>
-      <div class="hand-card-meta">${c.type === 'monster' ? `Lv ${c.level}` : c.bonus ? `+${c.bonus}` : c.value ? `${c.value}G` : ''}</div>
-    </div>
-  `).join('');
+  // Viewer hand (never leak bot hand!)
+  const handHtml = isBotTurn
+    ? viewer.hand.map(() => `
+        <div class="hand-card" style="background:repeating-linear-gradient(45deg,#3e2723,#3e2723 8px,#5d4037 8px,#5d4037 16px); color:#fef3c7; align-items:center; justify-content:center; cursor:default;">
+          <div style="font-size:1.6rem;">🃏</div>
+        </div>
+      `).join('')
+    : viewer.hand.map(c => `
+        <div class="hand-card type-${c.type}" data-hand-uid="${c.uid}">
+          <div class="hand-card-title">${txt(c.name)}</div>
+          <div style="width:42px; margin:2px auto;">${getCardSvg(c.art, c.type)}</div>
+          <div class="hand-card-meta">${c.type === 'monster' ? `Lv ${c.level}` : c.bonus ? `+${c.bonus}` : c.value ? `${c.value}G` : ''}</div>
+        </div>
+      `).join('');
 
   // Recent log
   const logHtml = state.log.slice(0, 6).map(l => `<div class="log-line">${txt(l)}</div>`).join('');
@@ -436,6 +469,7 @@ function renderGame() {
         <span>${cur.name}: ${phaseLabel}</span>
         <button class="btn-sm" id="btn-hint" style="min-height:30px; padding:2px 8px;">💡 ${t('hintBtn')} (${hintsRemaining})</button>
       </div>
+      ${badStuffHtml}
       ${centerHtml}
       <div class="panel" style="padding:8px 10px;">
         <div style="font-weight:800; font-size:0.85rem; margin-bottom:4px;">
@@ -448,8 +482,8 @@ function renderGame() {
     </div>
     <div class="hand-section">
       <div style="display:flex; justify-content:space-between; align-items:center; font-weight:800; font-size:0.85rem;">
-        <span>🃏 ${t('handTitle')} (${viewer.hand.length}/${getHandLimit(viewer)})</span>
-        <button class="btn-sm" id="btn-sell-mode">💰 ${t('sellItem')}</button>
+        <span>🃏 ${viewer.name} — ${settings.lang === 'he' ? (isBotTurn ? 'יד נסתרת' : 'קלפים ביד') : (isBotTurn ? 'Hidden Hand' : 'Hand')} (${viewer.hand.length}/${getHandLimit(viewer)})</span>
+        ${!isBotTurn ? `<button class="btn-sm" id="btn-sell-mode">💰 ${t('sellItem')}</button>` : ''}
       </div>
       <div class="hand-scroll">${handHtml}</div>
     </div>
@@ -607,7 +641,7 @@ function renderLootBodyPanel() {
 }
 
 function renderCharityPanel(isMyTurn, viewer) {
-  const excess = viewer.hand.length - getHandLimit(viewer);
+  const excess = Math.max(0, viewer.hand.length - getHandLimit(viewer));
   const lowest = state.players
     .map((p, i) => ({ p, i }))
     .filter(x => x.i !== state.currentPlayerIndex && !x.p.dead)
@@ -842,12 +876,14 @@ function bindEvents() {
   });
   on('mode-full', () => { setupConfig.targetLevel = 10; render(); });
   on('mode-short', () => { setupConfig.targetLevel = 7; render(); });
+  on('mode-quick', () => { setupConfig.targetLevel = 5; render(); });
   on('opt-listen', () => { setupConfig.listenAtDoor = document.getElementById('opt-listen').checked; });
   on('opt-shared', () => { setupConfig.sharedVictory = document.getElementById('opt-shared').checked; });
   on('opt-friendly', () => { setupConfig.friendlyMode = document.getElementById('opt-friendly').checked; });
 
   on('btn-start-match', () => {
     sfx.win();
+    acknowledgedHumanIdx = null;
     state = createGame({
       players: setupConfig.players.slice(0, setupConfig.count),
       targetLevel: setupConfig.targetLevel,
@@ -871,10 +907,17 @@ function bindEvents() {
   // Pass phone
   on('btn-reveal-hand', () => {
     sfx.flip();
+    acknowledgedHumanIdx = state.currentPlayerIndex;
     activeHumanViewIdx = state.currentPlayerIndex;
     screen = 'game';
     render();
     scheduleBotIfNeeded();
+  });
+
+  on('btn-dismiss-badstuff', () => {
+    if (state) state.lastBadStuff = null;
+    saveGame();
+    render();
   });
 
   // Turn actions
@@ -909,7 +952,7 @@ function bindEvents() {
     }
   });
 
-  on('btn-ignore-golem', () => { resolveCombatNonFight(state, 'ignore_golem'); saveGame(); render(); });
+  on('btn-ignore-golem', () => { resolveCombatNonFight(state, 'ignore_golem'); saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded(); });
   on('btn-amazon-gift', () => { resolveCombatNonFight(state, 'amazon_gift'); saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded(); });
   on('btn-lawyers-pass', () => { resolveCombatNonFight(state, 'lawyers_pass'); saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded(); });
   on('btn-bribe-nose', () => { resolveCombatNonFight(state, 'bribe_nose'); saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded(); });
@@ -942,14 +985,18 @@ function bindEvents() {
 
   // Hand & Gear
   document.querySelectorAll('[data-hand-uid]').forEach(el => el.onclick = () => {
-    const viewIdx = activeHumanViewIdx ?? state.currentPlayerIndex;
-    const card = state.players[viewIdx].hand.find(c => c.uid === el.dataset.handUid);
-    if (card) { sfx.tap(); modal = { type: 'card', card, ownerIdx: viewIdx }; render(); }
+    const pIdx = activeHumanViewIdx !== null ? activeHumanViewIdx : state.currentPlayerIndex;
+    const p = state.players[pIdx];
+    if (!p || p.type !== 'human') return;
+    const card = p.hand.find(c => c.uid === el.dataset.handUid);
+    if (card) { sfx.tap(); modal = { type: 'card', card, ownerIdx: pIdx }; render(); }
   });
 
   document.querySelectorAll('[data-gear-uid]').forEach(el => el.onclick = () => {
-    const viewIdx = activeHumanViewIdx ?? state.currentPlayerIndex;
-    const res = toggleEquipItem(state, viewIdx, el.dataset.gearUid);
+    const pIdx = activeHumanViewIdx !== null ? activeHumanViewIdx : state.currentPlayerIndex;
+    const p = state.players[pIdx];
+    if (!p || p.type !== 'human') return;
+    const res = toggleEquipItem(state, pIdx, el.dataset.gearUid);
     if (!res.ok && res.reasonHe) alert(settings.lang === 'he' ? res.reasonHe : res.reasonEn);
     saveGame(); render();
   });

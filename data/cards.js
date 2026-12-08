@@ -342,7 +342,7 @@ export const CARD_TEMPLATES = [
     name: { he: 'גולם אבן מסטול', en: 'Stoned Golem' },
     level: 14, treasures: 4, levelsGained: 1, undead: false,
     canIgnoreExcept: 'halfling',
-    desc: { he: 'אפשר להתעלם ממנו ולהמשיך הלאה (בני מחצית חייבים להילחם!).', en: 'You may choose to ignore it and wave as you pass (Halflings must fight!).' },
+    desc: { he: 'אפשר להתעלם ממנו (מסיים את התור בלי לבזוז; בני מחצית חייבים להילחם!).', en: 'You may ignore it (ends turn, no Loot the Room; Halflings must fight!).' },
     badStuff: { he: 'מועך אותך! מוות!', en: 'He squashes you. You are dead.' },
     badStuffEffect: { type: 'death' },
     art: 'golem'
@@ -938,7 +938,7 @@ export const CARD_TEMPLATES = [
 
   // ================= ONE-SHOTS (22 Treasure cards: 20 types, Ring x2) =================
   {
-    id: 'cotion_of_ponfusion', count: 1, deck: DECKS.TREASURE, type: CARD_TYPES.ONESHOT,
+    id: 'potion_of_confusion', count: 1, deck: DECKS.TREASURE, type: CARD_TYPES.ONESHOT,
     oneshotType: 'combat_bonus', bonus: 3, value: 100,
     name: { he: 'שיקוי בלבול', en: 'Cotion of Ponfusion' },
     desc: { he: '+3 לצד אחד בקרב. 100 זהב.', en: '+3 to either side in combat. 100 GP.' },
@@ -1030,9 +1030,9 @@ export const CARD_TEMPLATES = [
   },
   {
     id: 'pollymorph_potion', count: 1, deck: DECKS.TREASURE, type: CARD_TYPES.ONESHOT,
-    oneshotType: 'magic_lamp', value: 300,
+    oneshotType: 'pollymorph', value: 300,
     name: { he: 'שיקוי הפיכה לתוכי', en: 'Pollymorph Potion' },
-    desc: { he: 'הופך מפלצת לתוכי שעף; קח את האוצר בלי דרגה. 300 זהב.', en: 'Turns Monster into a parrot; take its Treasure, no Level. 300 GP.' },
+    desc: { he: 'הופך מפלצת לתוכי שעף — בלי אוצרות ובלי דרגה! 300 זהב.', en: 'Turns Monster into a parrot which flies away — no Treasure, no Level! 300 GP.' },
     art: 'potion'
   },
   {

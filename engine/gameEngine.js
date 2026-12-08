@@ -108,6 +108,10 @@ export function addLog(state, he, en) {
   if (state.log.length > 60) state.log.length = 60;
 }
 
+function txtOr(a, b) {
+  return a || b || '';
+}
+
 export function drawCard(state, deckType, rng = Math.random) {
   const deck = deckType === DECKS.DOOR ? state.doorDeck : state.treasureDeck;
   const discard = deckType === DECKS.DOOR ? state.doorDiscard : state.treasureDiscard;
@@ -575,9 +579,8 @@ export function resolveCombatNonFight(state, kind, rng = Math.random) {
   if (kind === 'ignore_golem') {
     for (const m of state.combat.monsters) discardCard(state, m.card);
     state.combat = null;
-    state.phase = PHASES.TROUBLE_OR_LOOT;
-    addLog(state, `${player.name} התעלם מגולם האבן והמשיך הלאה.`, `${player.name} ignored Stoned Golem.`);
-    return { ok: true };
+    addLog(state, `${player.name} התעלם מגולם האבן וסיים את תורו בלי לבזוז.`, `${player.name} ignored Stoned Golem and ended turn without looting.`);
+    return checkEndTurnOrCharity(state);
   }
 
   if (kind === 'amazon_gift' || kind === 'lawyers_pass') {
@@ -812,8 +815,31 @@ export function rollRunAwayCurrent(state, rng = Math.random, forcedRoll = null) 
       if (t) player.hand.push(t);
     }
   } else {
-    addLog(state, `${player.name} הטיל ${rawRoll} (${mod >= 0 ? '+' : ''}${mod}) ונתפס ע"י ${monster.name.he}!`, `${player.name} rolled ${rawRoll} (${mod >= 0 ? '+' : ''}${mod}) and was caught by ${monster.name.en}!`);
+    const beforeLevel = player.level;
+    const beforeItems = player.items.length;
+    const beforeHand = player.hand.length;
     applyBadStuff(state, entry.playerIndex, monster, rng);
+    const changes = [];
+    if (player.dead) changes.push('מוות / Death');
+    if (player.level < beforeLevel) changes.push(`-${beforeLevel - player.level} דרגה / Level`);
+    if (player.items.length < beforeItems) changes.push(`-${beforeItems - player.items.length} פריט / Item`);
+    if (player.hand.length < beforeHand) changes.push(`-${beforeHand - player.hand.length} קלף ביד / Hand`);
+    const detailHe = txtOr(monster.badStuff?.he, changes.join(', '));
+    const detailEn = txtOr(monster.badStuff?.en, changes.join(', '));
+    state.lastBadStuff = {
+      playerIndex: entry.playerIndex,
+      playerName: player.name,
+      monsterHe: monster.name.he,
+      monsterEn: monster.name.en,
+      roll: rawRoll,
+      mod,
+      detailHe,
+      detailEn
+    };
+    addLog(state,
+      `⚠️ תוצאה רעה! ${player.name} (הטיל ${rawRoll}${mod ? ` ${mod >= 0 ? '+' : ''}${mod}` : ''}) נתפס ע"י ${monster.name.he}: ${detailHe}`,
+      `⚠️ Bad Stuff! ${player.name} (rolled ${rawRoll}${mod ? ` ${mod >= 0 ? '+' : ''}${mod}` : ''}) caught by ${monster.name.en}: ${detailEn}`
+    );
   }
 
   return advanceRunAwayQueue(state);
@@ -1115,22 +1141,38 @@ export function applyCurse(state, targetIndex, curseCard, fromDoor = false) {
       break;
     case 'change_class':
       if (target.classes.length > 0) {
-        discardCard(state, target.classes.pop());
+        const oldClass = target.classes.pop();
         const repl = [...state.doorDiscard].reverse().find(c => c.type === CARD_TYPES.CLASS);
+        discardCard(state, oldClass);
         if (repl) {
           state.doorDiscard.splice(state.doorDiscard.indexOf(repl), 1);
           target.classes.push(repl);
+          addLog(state, `${target.name} שינה מקצוע ל-${repl.name.he}.`, `${target.name} changed Class to ${repl.name.en}.`);
+        } else {
+          if (target.classes.length === 0 && target.superMunchkin) {
+            discardCard(state, target.superMunchkin);
+            target.superMunchkin = null;
+          }
+          addLog(state, `${target.name} איבד את המקצוע.`, `${target.name} lost Class.`);
         }
         revalidateEquipment(target);
       }
       break;
     case 'change_race':
       if (target.races.length > 0) {
-        discardCard(state, target.races.pop());
+        const oldRace = target.races.pop();
         const repl = [...state.doorDiscard].reverse().find(c => c.type === CARD_TYPES.RACE);
+        discardCard(state, oldRace);
         if (repl) {
           state.doorDiscard.splice(state.doorDiscard.indexOf(repl), 1);
           target.races.push(repl);
+          addLog(state, `${target.name} שינה גזע ל-${repl.name.he}.`, `${target.name} changed Race to ${repl.name.en}.`);
+        } else {
+          if (target.races.length === 0 && target.halfBreed) {
+            discardCard(state, target.halfBreed);
+            target.halfBreed = null;
+          }
+          addLog(state, `${target.name} איבד את הגזע והפך לאדם (Human).`, `${target.name} lost Race and became Human.`);
         }
         revalidateEquipment(target);
       }
@@ -1203,7 +1245,22 @@ export function playDivineIntervention(state, card) {
 
 // ================= PLAY CARD FROM HAND / EQUIPMENT / ABILITIES =================
 
+function resolveCharityIfSatisfied(state) {
+  if (state.phase === PHASES.CHARITY) {
+    const cur = state.players[state.currentPlayerIndex];
+    if (cur.hand.length <= getHandLimit(cur)) {
+      advanceTurn(state);
+    }
+  }
+}
+
 export function playCardFromHand(state, playerIndex, cardUid, opts = {}, rng = Math.random) {
+  const res = _playCardFromHand(state, playerIndex, cardUid, opts, rng);
+  if (res.ok) resolveCharityIfSatisfied(state);
+  return res;
+}
+
+function _playCardFromHand(state, playerIndex, cardUid, opts = {}, rng = Math.random) {
   const player = state.players[playerIndex];
   const cardIdx = player.hand.findIndex(c => c.uid === cardUid);
   if (cardIdx === -1) return { ok: false, reasonHe: 'קלף לא נמצא.', reasonEn: 'Card not found.' };
@@ -1563,6 +1620,20 @@ export function playCardFromHand(state, playerIndex, cardUid, opts = {}, rng = M
       return { ok: true };
     }
 
+    if (card.oneshotType === 'pollymorph') {
+      if (!isMyTurn) return { ok: false, reasonHe: 'רק בתורך.', reasonEn: 'Only on your turn.' };
+      player.hand.splice(cardIdx, 1);
+      discardCard(state, card);
+      const m = state.combat.monsters.shift();
+      if (m) discardCard(state, m.card);
+      addLog(state, `${player.name} הפך את המפלצת לתוכי שעף — בלי אוצרות ובלי דרגה!`, `${player.name} turned the Monster into a parrot — no Treasure, no Level!`);
+      if (state.combat.monsters.length === 0) {
+        state.combat = null;
+        return checkEndTurnOrCharity(state);
+      }
+      return { ok: true };
+    }
+
     if (card.oneshotType === 'magic_lamp') {
       if (!isMyTurn) return { ok: false, reasonHe: 'רק בתורך.', reasonEn: 'Only on your turn.' };
       player.hand.splice(cardIdx, 1);
@@ -1771,6 +1842,7 @@ export function sellItemsForLevels(state, playerIndex, cardUids) {
 
   player.level += levelsGained;
   addLog(state, `💰 ${player.name} מכר ציוד ב-${totalGold} זהב ועלה ${levelsGained} דרגות!`, `💰 ${player.name} sold ${totalGold} GP for ${levelsGained} Level(s)!`);
+  resolveCharityIfSatisfied(state);
   return { ok: true, levelsGained, totalGold };
 }
 
@@ -1792,6 +1864,7 @@ export function discardRaceOrClass(state, playerIndex, kind, uid) {
     }
   }
   revalidateEquipment(player);
+  resolveCharityIfSatisfied(state);
   return { ok: true };
 }
 

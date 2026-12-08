@@ -165,3 +165,89 @@ test('AI Bot simulation completes turns without errors', () => {
   assert.ok(steps > 0);
   assert.ok(state.players.every(p => p.level >= 1));
 });
+
+test('Bug 2: Charity resolves and advances turn when playing GUAL, selling, or discarding race/class', () => {
+  const state = makeTestGame();
+  const idx = state.currentPlayerIndex;
+  const p = state.players[idx];
+  p.hand = [
+    { uid: 'g1', id: 'gual_anthill', deck: 'treasure', type: CARD_TYPES.GUAL, name: { he: 'תל', en: 'Anthill' } },
+    { uid: 'i1', id: 's1', deck: 'treasure', type: CARD_TYPES.ITEM, value: 1000, name: { he: 'חרב', en: 'Sword' } },
+    { uid: 'c1', id: 'c1', deck: 'door', type: CARD_TYPES.CURSE, curseEffect: 'lose_levels', levels: 1, name: { he: 'ק', en: 'C' } },
+    { uid: 'c2', id: 'c2', deck: 'door', type: CARD_TYPES.CURSE, curseEffect: 'lose_levels', levels: 1, name: { he: 'ק', en: 'C' } },
+    { uid: 'c3', id: 'c3', deck: 'door', type: CARD_TYPES.CURSE, curseEffect: 'lose_levels', levels: 1, name: { he: 'ק', en: 'C' } },
+    { uid: 'c4', id: 'c4', deck: 'door', type: CARD_TYPES.CURSE, curseEffect: 'lose_levels', levels: 1, name: { he: 'ק', en: 'C' } }
+  ];
+  checkEndTurnOrCharity(state);
+  assert.equal(state.phase, PHASES.CHARITY);
+  // Playing GUAL reduces hand to 5 <= limit -> advances turn!
+  const res = playCardFromHand(state, idx, 'g1');
+  assert.equal(res.ok, true);
+  assert.notEqual(state.phase, PHASES.CHARITY);
+  assert.notEqual(state.currentPlayerIndex, idx);
+});
+
+test('Bug 5a: Stoned Golem ignore ends turn without Loot the Room', async () => {
+  const { resolveCombatNonFight } = await import('../engine/gameEngine.js');
+  const state = makeTestGame();
+  const idx = state.currentPlayerIndex;
+  state.players[idx].hand = [];
+  const golem = {
+    uid: 'sg1', id: 'stoned_golem', deck: 'door', type: CARD_TYPES.MONSTER,
+    level: 14, treasures: 4, levelsGained: 1, canIgnoreExcept: 'halfling',
+    name: { he: 'גולם', en: 'Stoned Golem' }
+  };
+  startCombat(state, golem);
+  resolveCombatNonFight(state, 'ignore_golem');
+  assert.notEqual(state.phase, PHASES.TROUBLE_OR_LOOT);
+  assert.notEqual(state.currentPlayerIndex, idx);
+});
+
+test('Bug 5b: Curse! Change Race reverts player to Human when no race in discard', () => {
+  const state = makeTestGame();
+  const idx = state.currentPlayerIndex;
+  const p = state.players[idx];
+  p.races = [{ uid: 'e1', raceId: 'elf', type: CARD_TYPES.RACE, deck: 'door', name: { he: 'אלף', en: 'Elf' } }];
+  state.doorDiscard = [];
+  const curse = { uid: 'cr1', deck: 'door', type: CARD_TYPES.CURSE, curseEffect: 'change_race', name: { he: 'החלפת גזע', en: 'Change Race' } };
+  applyCurse(state, idx, curse, false);
+  assert.equal(p.races.length, 0);
+});
+
+test('Bug 5c: Pollymorph Potion removes monster with NO treasures and NO level', () => {
+  const state = makeTestGame();
+  const idx = state.currentPlayerIndex;
+  const p = state.players[idx];
+  const handBefore = p.hand.length;
+  p.hand.push({ uid: 'pp1', id: 'pollymorph_potion', deck: 'treasure', type: CARD_TYPES.ONESHOT, oneshotType: 'pollymorph', name: { he: 'תוכי', en: 'Pollymorph' } });
+  const monster = { uid: 'm1', deck: 'door', type: CARD_TYPES.MONSTER, level: 10, treasures: 3, levelsGained: 1, name: { he: 'אורק', en: 'Orc' } };
+  startCombat(state, monster);
+  playCardFromHand(state, idx, 'pp1');
+  assert.equal(p.level, 1);
+  assert.equal(p.hand.length, handBefore);
+});
+
+test('Bug 6: Failed Run Away records lastBadStuff with roll and monster', () => {
+  const state = makeTestGame();
+  const idx = state.currentPlayerIndex;
+  const p = state.players[idx];
+  p.level = 3;
+  const monster = {
+    uid: 'm1', deck: 'door', type: CARD_TYPES.MONSTER, level: 10, treasures: 2, levelsGained: 1,
+    badStuff: { he: 'אבד דרגה', en: 'Lose 1 Level' },
+    badStuffEffect: { type: 'lose_levels', levels: 1 },
+    name: { he: 'מפלצת', en: 'Monster' }
+  };
+  startCombat(state, monster);
+  startRunAway(state);
+  rollRunAwayCurrent(state, Math.random, 1);
+  assert.ok(state.lastBadStuff);
+  assert.equal(state.lastBadStuff.roll, 1);
+  assert.equal(p.level, 2);
+});
+
+test('Bug 8: potion_of_confusion ID is spelled correctly', () => {
+  assert.ok(CARD_TEMPLATES.some(c => c.id === 'potion_of_confusion'));
+  assert.ok(!CARD_TEMPLATES.some(c => c.id === 'cotion_of_ponfusion'));
+});
+
