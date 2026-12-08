@@ -412,11 +412,10 @@ function renderGame() {
   const badStuffHtml = state.lastBadStuff ? `
     <div class="panel" style="background:#fee2e2; border-color:var(--crimson); padding:8px 10px;">
       <div style="display:flex; justify-content:space-between; align-items:center; font-weight:800; color:var(--crimson);">
-        <span>⚠️ ${settings.lang === 'he' ? 'תוצאה רעה' : 'Bad Stuff'}: ${state.lastBadStuff.playerName} (${state.lastBadStuff.roll})</span>
+        <span>⚠️ ${settings.lang === 'he' ? 'תוצאה רעה' : 'Bad Stuff'} — ${state.lastBadStuff.playerName}</span>
         <button class="btn-sm" id="btn-dismiss-badstuff" style="min-height:26px; padding:2px 8px;">✕</button>
       </div>
-      <div style="font-size:0.85rem; margin-top:2px;">
-        <strong>${settings.lang === 'he' ? state.lastBadStuff.monsterHe : state.lastBadStuff.monsterEn}:</strong>
+      <div style="font-size:0.88rem; font-weight:700; margin-top:4px;">
         ${settings.lang === 'he' ? state.lastBadStuff.detailHe : state.lastBadStuff.detailEn}
       </div>
     </div>
@@ -640,20 +639,34 @@ function renderLootBodyPanel() {
   `;
 }
 
+function getCharityRecipients(viewerIdx) {
+  const viewer = state.players[viewerIdx];
+  const aliveOthers = state.players
+    .map((p, i) => ({ p, i }))
+    .filter(x => x.i !== viewerIdx && !x.p.dead);
+  if (aliveOthers.length === 0) return [];
+  const minLvl = Math.min(...aliveOthers.map(x => x.p.level));
+  if (minLvl >= viewer.level) return [];
+  return aliveOthers.filter(x => x.p.level === minLvl);
+}
+
 function renderCharityPanel(isMyTurn, viewer) {
   const excess = Math.max(0, viewer.hand.length - getHandLimit(viewer));
-  const lowest = state.players
-    .map((p, i) => ({ p, i }))
-    .filter(x => x.i !== state.currentPlayerIndex && !x.p.dead)
-    .sort((a, b) => a.p.level - b.p.level)[0];
+  const recipients = getCharityRecipients(state.currentPlayerIndex);
+  const recNames = recipients.map(x => x.p.name).join(', ');
+  const recLvl = recipients[0]?.p.level;
 
   return `
     <div class="panel col-gap">
       <h3 style="margin:0;">🎁 ${t('phaseCharity')} (${excess} ${settings.lang === 'he' ? 'קלפים עודפים' : 'excess'})</h3>
       <p class="text-muted" style="margin:0;">
-        ${lowest && lowest.p.level < viewer.level
-          ? (settings.lang === 'he' ? `הקש על קלף ביד כדי למסור ל-${lowest.p.name} (דרגה ${lowest.p.level}), או שחק/מכור קלפים.` : `Tap a card in hand to give to ${lowest.p.name} (Lv ${lowest.p.level}).`)
-          : (settings.lang === 'he' ? 'אתה בדרגה הנמוכה ביותר — הקש על קלף ביד להשלכה.' : 'You are lowest Level — tap a card in hand to discard.')}
+        ${recipients.length > 0
+          ? (settings.lang === 'he'
+              ? `הקש על קלף ביד כדי למסור לדרגה הנמוכה ביותר (${recNames}, דרגה ${recLvl}), או שחק/מכור קלפים.`
+              : `Tap a card to give to lowest Level (${recNames}, Lv ${recLvl}), or play/sell cards.`)
+          : (settings.lang === 'he'
+              ? 'אתה בדרגה הנמוכה ביותר — הקש על קלף ביד להשלכה, או שחק/מכור קלפים.'
+              : 'You are lowest Level — tap a card to discard, or play/sell cards.')}
       </p>
     </div>
   `;
@@ -687,18 +700,29 @@ function renderModal() {
     const isMyTurn = ownerIdx === state.currentPlayerIndex;
     const inCombat = state.phase === PHASES.COMBAT;
     let btns = '';
+    let note = '';
 
     if (state.phase === PHASES.CHARITY && isMyTurn) {
-      const lowest = state.players
-        .map((p, i) => ({ p, i }))
-        .filter(x => x.i !== state.currentPlayerIndex && !x.p.dead)
-        .sort((a, b) => a.p.level - b.p.level)[0];
-      const targetIdx = (lowest && lowest.p.level < state.players[ownerIdx].level) ? lowest.i : null;
-      btns += `<button class="btn-purple" id="modal-charity-give">${t('giveCharity')}</button>`;
-      modal._charityTarget = targetIdx;
+      const recipients = getCharityRecipients(ownerIdx);
+      if (recipients.length > 0) {
+        btns += recipients.map(r => `<button class="btn-purple btn-sm" data-charity-target="${r.i}">🎁 ${settings.lang === 'he' ? `מסור ל-${r.p.name}` : `Give to ${r.p.name}`}</button>`).join('');
+      } else {
+        btns += `<button class="btn-purple" id="modal-charity-give">🗑️ ${settings.lang === 'he' ? 'השלך עודף' : 'Discard Excess'}</button>`;
+        modal._charityTarget = null;
+      }
     }
 
-    if (c.type === CARD_TYPES.ONESHOT && inCombat && (c.oneshotType === 'combat_bonus' || c.oneshotType === 'halitosis')) {
+    if (c.type === CARD_TYPES.MONSTER) {
+      if (inCombat && c.undead && state.combat?.monsters.some(m => m.card.undead)) {
+        btns += `<button class="btn-danger" id="modal-play-card">💀 ${settings.lang === 'he' ? 'הוסף אל-מת לקרב' : 'Add Undead to Combat'}</button>`;
+      } else if (inCombat) {
+        note = settings.lang === 'he'
+          ? 'מפלצת מהיד מצטרפת לקרב רק עם קלף "מפלצת משוטטת".'
+          : 'Monsters join combat only via Wandering Monster.';
+      } else if (state.phase === PHASES.TROUBLE_OR_LOOT && isMyTurn) {
+        btns += `<button class="btn-danger" id="modal-trouble-direct">😈 ${t('lookForTrouble')}</button>`;
+      }
+    } else if (c.type === CARD_TYPES.ONESHOT && inCombat && (c.oneshotType === 'combat_bonus' || c.oneshotType === 'halitosis')) {
       btns += `<button class="btn-success" id="modal-play-hero">+${c.bonus} ${t('yourSide')}</button>`;
       if (!state.options.friendlyMode) {
         btns += `<button class="btn-danger" id="modal-play-monster">+${c.bonus} ${t('monsterSide')}</button>`;
@@ -732,6 +756,7 @@ function renderModal() {
             <div>${txt(c.desc)}</div>
             ${c.badStuff ? `<div style="color:var(--crimson); font-size:0.85rem;">${txt(c.badStuff)}</div>` : ''}
           </div>
+          ${note ? `<div class="text-muted" style="text-align:center;">${note}</div>` : ''}
           <div class="row-gap">${btns}</div>
           <button id="modal-close">${t('close')}</button>
         </div>
@@ -744,14 +769,16 @@ function renderModal() {
     return `
       <div class="modal-backdrop" id="modal-bg">
         <div class="modal-sheet">
-          <h3 style="margin:0;">🤝 ${t('askHelp')}</h3>
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <h3 style="margin:0;">🤝 ${t('askHelp')}</h3>
+            <button class="btn-sm" id="modal-close">${t('cancel')}</button>
+          </div>
           <label>${settings.lang === 'he' ? 'הצע אוצרות לעוזר:' : 'Offer Treasures:'}
             <input type="number" id="help-offer-num" min="0" max="5" value="1" style="width:60px; padding:4px; font-weight:800;" />
           </label>
           <div class="col-gap">
             ${others.map(x => `<button class="btn-primary" data-ask-helper="${x.i}">${x.p.name} (Lv ${x.p.level})</button>`).join('')}
           </div>
-          <button id="modal-close">${t('cancel')}</button>
         </div>
       </div>
     `;
@@ -1008,9 +1035,15 @@ function bindEvents() {
   on('btn-sell-mode', () => { sellSelection.clear(); modal = { type: 'sell' }; render(); });
   on('btn-hint', () => {
     const p = state.players[state.currentPlayerIndex];
-    if (!state.options.friendlyMode && p.hintsUsed >= 3) {
-      alert(settings.lang === 'he' ? 'נגמרו הרמזים למשחק זה.' : 'No hints left.');
-      return;
+    if (!state.options.friendlyMode) {
+      if (p.hintsUsed >= 3) {
+        alert(settings.lang === 'he' ? 'נגמרו הרמזים למשחק זה.' : 'No hints left.');
+        return;
+      }
+      const left = 3 - p.hintsUsed;
+      if (!confirm(settings.lang === 'he' ? `להשתמש ברמז? (נותרו ${left})` : `Use a hint? (${left} left)`)) {
+        return;
+      }
     }
     p.hintsUsed++;
     modal = { type: 'hint', text: getHint(state, settings.lang) };
@@ -1038,8 +1071,16 @@ function bindEvents() {
       playCardFromHand(state, modal.ownerIdx, modal.card.uid, { side: 'monster' });
       modal = null; saveGame(); render(); scheduleBotIfNeeded();
     });
+    on('modal-trouble-direct', () => {
+      lookForTrouble(state, modal.card.uid);
+      modal = null; saveGame(); render(); scheduleBotIfNeeded();
+    });
     on('modal-charity-give', () => {
       charityGiveCard(state, modal.card.uid, modal._charityTarget);
+      modal = null; saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded();
+    });
+    document.querySelectorAll('[data-charity-target]').forEach(b => b.onclick = () => {
+      charityGiveCard(state, modal.card.uid, Number(b.dataset.charityTarget));
       modal = null; saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded();
     });
     document.querySelectorAll('[data-curse-target]').forEach(b => b.onclick = () => {

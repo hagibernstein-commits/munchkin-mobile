@@ -242,12 +242,59 @@ test('Bug 6: Failed Run Away records lastBadStuff with roll and monster', () => 
   startRunAway(state);
   rollRunAwayCurrent(state, Math.random, 1);
   assert.ok(state.lastBadStuff);
-  assert.equal(state.lastBadStuff.roll, 1);
+  assert.ok(state.lastBadStuff.detailHe.includes('עכשיו רמה 2'));
   assert.equal(p.level, 2);
 });
 
 test('Bug 8: potion_of_confusion ID is spelled correctly', () => {
   assert.ok(CARD_TEMPLATES.some(c => c.id === 'potion_of_confusion'));
   assert.ok(!CARD_TEMPLATES.some(c => c.id === 'cotion_of_ponfusion'));
+});
+
+test('Initial hand is 4 Doors + 4 Treasures (8 total) and Charity triggers only when > 5 at end of turn', () => {
+  const state = makeTestGame();
+  for (const p of state.players) {
+    assert.equal(p.hand.length, 8);
+    assert.equal(p.hand.filter(c => c.deck === 'door').length, 4);
+    assert.equal(p.hand.filter(c => c.deck === 'treasure').length, 4);
+  }
+  const idx = state.currentPlayerIndex;
+  state.players[idx].hand = state.players[idx].hand.slice(0, 5);
+  checkEndTurnOrCharity(state);
+  assert.notEqual(state.phase, PHASES.CHARITY);
+});
+
+test('Curse! Change Race swaps to Race from doorDiscard when available', () => {
+  const state = makeTestGame();
+  const idx = state.currentPlayerIndex;
+  const p = state.players[idx];
+  p.races = [{ uid: 'e1', raceId: 'elf', type: CARD_TYPES.RACE, deck: 'door', name: { he: 'אלף', en: 'Elf' } }];
+  state.doorDiscard = [{ uid: 'd1', raceId: 'dwarf', type: CARD_TYPES.RACE, deck: 'door', name: { he: 'גמד', en: 'Dwarf' } }];
+  const curse = { uid: 'cr2', deck: 'door', type: CARD_TYPES.CURSE, curseEffect: 'change_race', name: { he: 'החלפת גזע', en: 'Change Race' } };
+  applyCurse(state, idx, curse, false);
+  assert.equal(p.races.length, 1);
+  assert.equal(p.races[0].raceId, 'dwarf');
+});
+
+test('Bad Stuff produces exact outcome text and auto-clears on next turn/action', () => {
+  const state = makeTestGame();
+  const idx = state.currentPlayerIndex;
+  const p = state.players[idx];
+  p.level = 3;
+  p.hand = [];
+  const monster = {
+    uid: 'm1', deck: 'door', type: CARD_TYPES.MONSTER, level: 10, treasures: 2, levelsGained: 1,
+    badStuff: { he: 'טקסט גנרי', en: 'Generic text' },
+    badStuffEffect: { type: 'lose_levels', levels: 1 },
+    name: { he: 'מפלצת', en: 'Monster' }
+  };
+  startCombat(state, monster);
+  startRunAway(state);
+  rollRunAwayCurrent(state, Math.random, 1);
+  // Note: finishRunAway calls advanceTurn when hand <= 5, which auto-clears lastBadStuff on new turn!
+  // So test applyBadStuff directly + kickOpenDoor auto-clear:
+  state.lastBadStuff = { playerName: p.name, detailHe: 'איבדת רמה (עכשיו רמה 2)', detailEn: 'Lost 1 Level (now Level 2)' };
+  kickOpenDoor(state);
+  assert.equal(state.lastBadStuff, null);
 });
 

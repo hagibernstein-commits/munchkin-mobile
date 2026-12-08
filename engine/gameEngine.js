@@ -435,6 +435,7 @@ export function getCombatSummary(state) {
 
 export function listenAtDoor(state, rng = Math.random) {
   if (state.phase !== PHASES.LISTEN) return { ok: false };
+  state.lastBadStuff = null;
   const player = state.players[state.currentPlayerIndex];
   const card = drawCard(state, DECKS.DOOR, rng);
   if (card) {
@@ -448,6 +449,7 @@ export function listenAtDoor(state, rng = Math.random) {
 
 export function kickOpenDoor(state, useClericResurrect = false, rng = Math.random) {
   if (state.phase !== PHASES.KICK_DOOR && state.phase !== PHASES.LISTEN) return { ok: false };
+  state.lastBadStuff = null;
   const player = state.players[state.currentPlayerIndex];
 
   // Revive dead player at start of their turn
@@ -506,6 +508,7 @@ export function kickOpenDoor(state, useClericResurrect = false, rng = Math.rando
 
 export function lookForTrouble(state, monsterUid) {
   if (state.phase !== PHASES.TROUBLE_OR_LOOT) return { ok: false };
+  state.lastBadStuff = null;
   const player = state.players[state.currentPlayerIndex];
   const idx = player.hand.findIndex(c => c.uid === monsterUid && c.type === CARD_TYPES.MONSTER);
   if (idx === -1) return { ok: false };
@@ -517,6 +520,7 @@ export function lookForTrouble(state, monsterUid) {
 
 export function lootRoom(state, rng = Math.random) {
   if (state.phase !== PHASES.TROUBLE_OR_LOOT) return { ok: false };
+  state.lastBadStuff = null;
   const player = state.players[state.currentPlayerIndex];
   const deckToDraw = state.listenedThisTurn ? DECKS.TREASURE : DECKS.DOOR;
   const card = drawCard(state, deckToDraw, rng);
@@ -548,6 +552,7 @@ export function advanceTurn(state) {
   state.revealedCard = null;
   state.combat = null;
   state.runAwayState = null;
+  state.lastBadStuff = null;
 
   state.currentPlayerIndex = (state.currentPlayerIndex + 1) % state.players.length;
   const next = state.players[state.currentPlayerIndex];
@@ -815,30 +820,18 @@ export function rollRunAwayCurrent(state, rng = Math.random, forcedRoll = null) 
       if (t) player.hand.push(t);
     }
   } else {
-    const beforeLevel = player.level;
-    const beforeItems = player.items.length;
-    const beforeHand = player.hand.length;
-    applyBadStuff(state, entry.playerIndex, monster, rng);
-    const changes = [];
-    if (player.dead) changes.push('מוות / Death');
-    if (player.level < beforeLevel) changes.push(`-${beforeLevel - player.level} דרגה / Level`);
-    if (player.items.length < beforeItems) changes.push(`-${beforeItems - player.items.length} פריט / Item`);
-    if (player.hand.length < beforeHand) changes.push(`-${beforeHand - player.hand.length} קלף ביד / Hand`);
-    const detailHe = txtOr(monster.badStuff?.he, changes.join(', '));
-    const detailEn = txtOr(monster.badStuff?.en, changes.join(', '));
+    const outcome = applyBadStuff(state, entry.playerIndex, monster, rng);
     state.lastBadStuff = {
       playerIndex: entry.playerIndex,
       playerName: player.name,
       monsterHe: monster.name.he,
       monsterEn: monster.name.en,
-      roll: rawRoll,
-      mod,
-      detailHe,
-      detailEn
+      detailHe: outcome.he,
+      detailEn: outcome.en
     };
     addLog(state,
-      `⚠️ תוצאה רעה! ${player.name} (הטיל ${rawRoll}${mod ? ` ${mod >= 0 ? '+' : ''}${mod}` : ''}) נתפס ע"י ${monster.name.he}: ${detailHe}`,
-      `⚠️ Bad Stuff! ${player.name} (rolled ${rawRoll}${mod ? ` ${mod >= 0 ? '+' : ''}${mod}` : ''}) caught by ${monster.name.en}: ${detailEn}`
+      `⚠️ תוצאה רעה (${monster.name.he}): ${player.name} — ${outcome.he}`,
+      `⚠️ Bad Stuff (${monster.name.en}): ${player.name} — ${outcome.en}`
     );
   }
 
@@ -873,16 +866,22 @@ function finishRunAway(state) {
   return checkEndTurnOrCharity(state);
 }
 
+const SLOT_NAMES = {
+  headgear: { he: 'כיסוי ראש', en: 'Headgear' },
+  armor: { he: 'שריון', en: 'Armor' },
+  footgear: { he: 'נעליים', en: 'Footgear' }
+};
+
 export function applyBadStuff(state, playerIndex, monster, rng = Math.random) {
   const player = state.players[playerIndex];
   const eff = monster.badStuffEffect || { type: 'none' };
 
   switch (eff.type) {
     case 'none':
-      break;
+      return { he: 'לא קרה כלום.', en: 'Nothing happened.' };
     case 'death':
       handleDeath(state, playerIndex);
-      break;
+      return { he: 'מתת! (שומר על דרגה, גזע ומקצוע)', en: 'You died! (Keep Level, Race & Class)' };
     case 'death_unless_wizard':
       if (hasClass(player, 'wizard')) {
         const idx = player.classes.findIndex(c => c.classId === 'wizard');
@@ -891,133 +890,195 @@ export function applyBadStuff(state, playerIndex, monster, rng = Math.random) {
           discardCard(state, c);
         }
         revalidateEquipment(player);
+        return { he: 'נזרק מקצוע: אשף', en: 'Lost Class: Wizard' };
       } else {
         handleDeath(state, playerIndex);
+        return { he: 'מתת! (שומר על דרגה, גזע ומקצוע)', en: 'You died! (Keep Level, Race & Class)' };
       }
-      break;
     case 'lose_levels': {
       const amt = (eff.elfLevels && hasRace(player, 'elf')) ? eff.elfLevels : eff.levels;
+      const before = player.level;
       player.level = Math.max(1, player.level - amt);
-      break;
+      const lost = before - player.level;
+      return lost === 1
+        ? { he: `איבדת רמה (עכשיו רמה ${player.level})`, en: `Lost 1 Level (now Level ${player.level})` }
+        : { he: `איבדת ${lost} רמות (עכשיו רמה ${player.level})`, en: `Lost ${lost} Levels (now Level ${player.level})` };
     }
     case 'reset_level_1':
       player.level = 1;
-      break;
+      return { he: 'ירדת לרמה 1!', en: 'Reduced to Level 1!' };
     case 'orcs_roll': {
       const r = rollDie(rng);
-      if (r <= 2) handleDeath(state, playerIndex);
-      else player.level = Math.max(1, player.level - r);
-      break;
-    }
-    case 'lose_slot':
-      removeItemBySlot(state, player, eff.slot);
-      break;
-    case 'lose_slots':
-      for (const s of eff.slots) removeItemBySlot(state, player, s);
-      break;
-    case 'lose_slot_or_level':
-      if (!removeItemBySlot(state, player, eff.slot)) {
-        player.level = Math.max(1, player.level - eff.levels);
+      if (r <= 2) {
+        handleDeath(state, playerIndex);
+        return { he: `הקובייה: ${r}, מתת!`, en: `Die: ${r}, you died!` };
       }
-      break;
-    case 'lose_slot_and_level':
-      removeItemBySlot(state, player, eff.slot);
+      player.level = Math.max(1, player.level - r);
+      return { he: `הקובייה: ${r}, איבדת ${r} רמות (עכשיו רמה ${player.level})`, en: `Die: ${r}, lost ${r} Levels (now Level ${player.level})` };
+    }
+    case 'lose_slot': {
+      const rem = removeItemBySlot(state, player, eff.slot);
+      const sn = SLOT_NAMES[eff.slot] || { he: eff.slot, en: eff.slot };
+      return rem
+        ? { he: `נזרק: ${rem.name.he}`, en: `Discarded: ${rem.name.en}` }
+        : { he: `אין ${sn.he} לזרוק`, en: `No ${sn.en} to discard` };
+    }
+    case 'lose_slots': {
+      const dropped = [];
+      for (const s of eff.slots) {
+        const rem = removeItemBySlot(state, player, s);
+        if (rem) dropped.push(rem);
+      }
+      return dropped.length
+        ? { he: `נזרק: ${dropped.map(c => c.name.he).join(', ')}`, en: `Discarded: ${dropped.map(c => c.name.en).join(', ')}` }
+        : { he: 'אין שריון או נעליים לזרוק', en: 'No Armor or Footgear to discard' };
+    }
+    case 'lose_slot_or_level': {
+      const rem = removeItemBySlot(state, player, eff.slot);
+      if (rem) return { he: `נזרק: ${rem.name.he}`, en: `Discarded: ${rem.name.en}` };
       player.level = Math.max(1, player.level - eff.levels);
-      break;
+      return { he: `אין נעליים — איבדת רמה (עכשיו רמה ${player.level})`, en: `No Footgear — lost 1 Level (now Level ${player.level})` };
+    }
+    case 'lose_slot_and_level': {
+      const rem = removeItemBySlot(state, player, eff.slot);
+      player.level = Math.max(1, player.level - eff.levels);
+      const sn = SLOT_NAMES[eff.slot] || { he: eff.slot, en: eff.slot };
+      return rem
+        ? { he: `נזרק: ${rem.name.he}, ואיבדת רמה (עכשיו רמה ${player.level})`, en: `Discarded: ${rem.name.en}, lost 1 Level (now Level ${player.level})` }
+        : { he: `אין ${sn.he} לזרוק, איבדת רמה (עכשיו רמה ${player.level})`, en: `No ${sn.en}, lost 1 Level (now Level ${player.level})` };
+    }
     case 'lose_class_or_levels':
       if (player.classes.length > 0) {
+        const lostNames = player.classes.map(c => c.name);
         while (player.classes.length) discardCard(state, player.classes.pop());
         revalidateEquipment(player);
+        return { he: `נזרק מקצוע: ${lostNames.map(n => n.he).join(', ')}`, en: `Lost Class: ${lostNames.map(n => n.en).join(', ')}` };
       } else {
         player.level = Math.max(1, player.level - eff.levels);
+        return { he: `איבדת ${eff.levels} רמות (עכשיו רמה ${player.level})`, en: `Lost ${eff.levels} Levels (now Level ${player.level})` };
       }
-      break;
-    case 'lose_race_and_class':
+    case 'lose_race_and_class': {
       while (player.races.length) discardCard(state, player.races.pop());
       while (player.classes.length) discardCard(state, player.classes.pop());
       if (player.halfBreed) { discardCard(state, player.halfBreed); player.halfBreed = null; }
       if (player.superMunchkin) { discardCard(state, player.superMunchkin); player.superMunchkin = null; }
       revalidateEquipment(player);
-      break;
-    case 'lose_big_items':
+      return { he: 'איבדת גזע ומקצוע (חזרת לאדם)', en: 'Lost Race and Class (now Human)' };
+    }
+    case 'lose_big_items': {
+      const dropped = [];
       player.items = player.items.filter(it => {
-        if (it.card.big) { discardCard(state, it.card); return false; }
+        if (it.card.big) { dropped.push(it.card); discardCard(state, it.card); return false; }
         return true;
       });
-      break;
+      return dropped.length
+        ? { he: `נזרקו פריטים גדולים: ${dropped.map(c => c.name.he).join(', ')}`, en: `Dropped Big items: ${dropped.map(c => c.name.en).join(', ')}` }
+        : { he: 'אין פריטים גדולים לזרוק', en: 'No Big items to drop' };
+    }
     case 'match_lowest_level': {
       const minLvl = Math.min(...state.players.map(p => p.level));
       player.level = minLvl;
-      break;
+      return { he: `ירדת לרמה הנמוכה ביותר (עכשיו רמה ${player.level})`, en: `Reduced to lowest Level (now Level ${player.level})` };
     }
-    case 'discard_hand':
+    case 'discard_hand': {
+      const names = player.hand.map(c => c.name);
       while (player.hand.length) discardCard(state, player.hand.pop());
-      break;
+      return names.length
+        ? { he: `נזרקו ${names.length} קלפים מהיד: ${names.map(n => n.he).join(', ')}`, en: `Discarded ${names.length} cards: ${names.map(n => n.en).join(', ')}` }
+        : { he: 'אין קלפים ביד לזרוק', en: 'No cards in hand to discard' };
+    }
     case 'discard_hand_or_levels':
       if (player.hand.length > 0) {
+        const names = player.hand.map(c => c.name);
         while (player.hand.length) discardCard(state, player.hand.pop());
+        return { he: `נזרקו ${names.length} קלפים מהיד: ${names.map(n => n.he).join(', ')}`, en: `Discarded ${names.length} cards: ${names.map(n => n.en).join(', ')}` };
       } else {
         player.level = Math.max(1, player.level - eff.levels);
+        return { he: `איבדת ${eff.levels} רמות (עכשיו רמה ${player.level})`, en: `Lost ${eff.levels} Levels (now Level ${player.level})` };
       }
-      break;
     case 'lose_all_items_and_hand':
       while (player.items.length) discardCard(state, player.items.pop().card);
       while (player.hand.length) discardCard(state, player.hand.pop());
-      break;
+      return { he: 'איבדת את כל הציוד וכל הקלפים ביד', en: 'Lost all Items and entire hand' };
     case 'lose_items_value': {
       let remaining = eff.value;
+      const dropped = [];
       player.items.sort((a, b) => (a.card.value || 0) - (b.card.value || 0));
       while (player.items.length > 0 && remaining > 0) {
         const it = player.items.pop();
         remaining -= (it.card.value || 0);
+        dropped.push(it.card);
         discardCard(state, it.card);
       }
-      break;
+      return dropped.length
+        ? { he: `נזרק: ${dropped.map(c => c.name.he).join(', ')}`, en: `Discarded: ${dropped.map(c => c.name.en).join(', ')}` }
+        : { he: 'אין פריטים לזרוק', en: 'No items to discard' };
     }
-    case 'lose_items_count':
+    case 'lose_items_count': {
+      const dropped = [];
       for (let i = 0; i < eff.count && player.items.length > 0; i++) {
-        discardCard(state, player.items.pop().card);
+        const c = player.items.pop().card;
+        dropped.push(c);
+        discardCard(state, c);
       }
-      break;
+      return dropped.length
+        ? { he: `נזרק: ${dropped.map(c => c.name.he).join(', ')}`, en: `Discarded: ${dropped.map(c => c.name.en).join(', ')}` }
+        : { he: 'אין פריטים לזרוק', en: 'No items to discard' };
+    }
     case 'lose_roll_cards_or_items': {
-      let count = rollDie(rng);
+      const rolled = rollDie(rng);
+      let count = rolled;
+      const lost = [];
       while (count > 0 && (player.hand.length > 0 || player.items.length > 0)) {
-        if (player.hand.length > 0) discardCard(state, player.hand.pop());
-        else discardCard(state, player.items.pop().card);
+        const c = player.hand.length > 0 ? player.hand.pop() : player.items.pop().card;
+        lost.push(c.name);
+        discardCard(state, c);
         count--;
       }
-      break;
+      return lost.length
+        ? { he: `הקובייה: ${rolled}, איבדת ${lost.length} קלפים: ${lost.map(n => n.he).join(', ')}`, en: `Die: ${rolled}, lost ${lost.length} cards: ${lost.map(n => n.en).join(', ')}` }
+        : { he: `הקובייה: ${rolled}, אין קלפים לזרוק`, en: `Die: ${rolled}, no cards to lose` };
     }
-    case 'each_player_steals_one':
+    case 'each_player_steals_one': {
+      let stolen = 0;
       for (let i = 0; i < state.players.length; i++) {
         if (i === playerIndex || state.players[i].dead) continue;
         if (player.items.length > 0) {
           state.players[i].hand.push(player.items.pop().card);
+          stolen++;
         } else if (player.hand.length > 0) {
           state.players[i].hand.push(player.hand.pop());
+          stolen++;
         }
       }
-      break;
-    case 'each_player_takes_hand':
+      return { he: `שחקנים לקחו ממך ${stolen} קלפים`, en: `Other players took ${stolen} cards` };
+    }
+    case 'each_player_takes_hand': {
+      let taken = 0;
       for (let i = 0; i < state.players.length; i++) {
         if (i === playerIndex || state.players[i].dead) continue;
         if (player.hand.length > 0) {
           state.players[i].hand.push(player.hand.pop());
+          taken++;
         }
       }
       while (player.hand.length) discardCard(state, player.hand.pop());
-      break;
+      return { he: `שחקנים לקחו ${taken} קלפים מהיד והשאר נזרק`, en: `Players took ${taken} cards, rest discarded` };
+    }
     case 'highest_players_steal_item': {
       const maxLvl = Math.max(...state.players.filter((_, idx) => idx !== playerIndex).map(p => p.level));
+      let taken = 0;
       for (let i = 0; i < state.players.length; i++) {
         if (i === playerIndex || state.players[i].dead) continue;
         if (state.players[i].level === maxLvl && player.items.length > 0) {
           state.players[i].hand.push(player.items.pop().card);
+          taken++;
         }
       }
-      break;
+      return { he: `נלקחו ממך ${taken} פריטים`, en: `${taken} items taken from you` };
     }
   }
+  return { he: '', en: '' };
 }
 
 function removeItemBySlot(state, player, slot) {
@@ -1031,9 +1092,9 @@ function removeItemBySlot(state, player, slot) {
         return true;
       });
     }
-    return true;
+    return removed.card;
   }
-  return false;
+  return null;
 }
 
 export function handleDeath(state, playerIndex) {
@@ -1256,7 +1317,10 @@ function resolveCharityIfSatisfied(state) {
 
 export function playCardFromHand(state, playerIndex, cardUid, opts = {}, rng = Math.random) {
   const res = _playCardFromHand(state, playerIndex, cardUid, opts, rng);
-  if (res.ok) resolveCharityIfSatisfied(state);
+  if (res.ok) {
+    state.lastBadStuff = null;
+    resolveCharityIfSatisfied(state);
+  }
   return res;
 }
 
