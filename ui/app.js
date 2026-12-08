@@ -17,6 +17,7 @@ import {
   sellItemsForLevels,
   discardRaceOrClass,
   charityGiveCard,
+  advanceTurn,
   lootBodyPick,
   useWarriorBerserk,
   useWizardCharm,
@@ -45,6 +46,7 @@ let screen = 'home'; // 'home' | 'setup' | 'pass' | 'game' | 'tutorial' | 'setti
 let modal = null; // null | { type, ... }
 let activeHumanViewIdx = null;
 let acknowledgedHumanIdx = null;
+let botInterferencePaused = false;
 let sellSelection = new Set();
 let interfereTimer = null;
 let interfereProgress = 100;
@@ -122,7 +124,7 @@ function stopTimers() {
 
 function scheduleBotIfNeeded() {
   stopTimers();
-  if (!state || screen !== 'game' || state.phase === PHASES.GAME_OVER) return;
+  if (!state || screen !== 'game' || state.phase === PHASES.GAME_OVER || botInterferencePaused) return;
 
   // Check if current actor is a bot
   let actorIdx = state.currentPlayerIndex;
@@ -135,21 +137,51 @@ function scheduleBotIfNeeded() {
 
   const actor = state.players[actorIdx];
   if (actor && actor.type !== 'human') {
+    // 8s interference window before bot resolves combat
+    const hasHuman = state.players.some(p => p.type === 'human' && !p.dead);
+    if (
+      state.phase === PHASES.COMBAT &&
+      state.combat &&
+      state.combat.interferenceOpen &&
+      !state.combat.botInterferenceDone &&
+      !state.options.friendlyMode &&
+      hasHuman
+    ) {
+      interfereProgress = 100;
+      const start = Date.now();
+      interfereTimer = setInterval(() => {
+        const elapsed = Date.now() - start;
+        interfereProgress = Math.max(0, 100 - (elapsed / 8000) * 100);
+        const fill = document.getElementById('interfere-fill');
+        if (fill) fill.style.width = `${interfereProgress}%`;
+        if (elapsed >= 8000) {
+          clearInterval(interfereTimer);
+          interfereTimer = null;
+          if (state.combat) {
+            state.combat.botInterferenceDone = true;
+            state.combat.interferenceOpen = false;
+          }
+          render();
+          scheduleBotIfNeeded();
+        }
+      }, 100);
+      return;
+    }
+
     botTimer = setTimeout(() => {
       runBotStep(state);
       saveGame();
       maybePassPhone();
       render();
       scheduleBotIfNeeded();
-    }, 850);
+    }, 1500);
     return;
   }
 
-  // If human is winning combat, run 2.6s interference bar
-  if (state.phase === PHASES.COMBAT && state.combat && state.combat.interferenceOpen) {
+  // If human is winning combat, run 2.6s interference bar, then let bots interfere at end
+  if (state.phase === PHASES.COMBAT && state.combat && state.combat.interferenceOpen && !state.options.friendlyMode) {
     const sum = getCombatSummary(state);
     if (sum && sum.playerWins) {
-      botInterfereCheck(state, state.currentPlayerIndex);
       interfereProgress = 100;
       const start = Date.now();
       interfereTimer = setInterval(() => {
@@ -160,7 +192,9 @@ function scheduleBotIfNeeded() {
         if (elapsed >= 2600) {
           clearInterval(interfereTimer);
           interfereTimer = null;
+          botInterfereCheck(state, state.currentPlayerIndex);
           if (state.combat) state.combat.interferenceOpen = false;
+          saveGame();
           render();
         }
       }, 80);
@@ -468,8 +502,8 @@ function renderGame() {
         </div>
       `).join('');
 
-  // Recent log
-  const logHtml = state.log.slice(0, 6).map(l => `<div class="log-line">${txt(l)}</div>`).join('');
+  // Recent log (12 lines)
+  const logHtml = state.log.slice(0, 12).map(l => `<div class="log-line">${txt(l)}</div>`).join('');
 
   return `
     <div class="player-strip">${strip}</div>
@@ -557,7 +591,20 @@ function renderCombatArena(isMyTurn) {
     <div style="font-size:0.78rem; color:var(--crimson);">${txt(m.card.badStuff)}</div>
   `).join('<hr style="border:none; border-top:1px dashed #ccc; margin:4px 0;">');
 
-  const interfereHtml = (sum.playerWins && combat.interferenceOpen && !state.options.friendlyMode) ? `
+  const isBotCombat = cur.type !== 'human';
+  const showInterfereBar = !state.options.friendlyMode && combat.interferenceOpen && (
+    (isBotCombat && !combat.botInterferenceDone && state.players.some(p => p.type === 'human' && !p.dead)) ||
+    (!isBotCombat && sum.playerWins)
+  );
+
+  const interfereHtml = botInterferencePaused ? `
+    <div class="interfere-bar" style="background:#dbeafe; border-color:var(--blue);">
+      <div style="display:flex; justify-content:space-between; align-items:center; font-weight:800; font-size:0.85rem;">
+        <span>✋ ${settings.lang === 'he' ? 'התערבות בקרב הבוט — שחק קלפים ולחץ המשך' : 'Interfering in bot combat — play cards then Resume'}</span>
+        <button class="btn-primary btn-sm" id="btn-resume-bot">▶️ ${settings.lang === 'he' ? 'המשך' : 'Resume'}</button>
+      </div>
+    </div>
+  ` : (showInterfereBar ? `
     <div class="interfere-bar">
       <div style="display:flex; justify-content:space-between; align-items:center; font-weight:800; font-size:0.85rem;">
         <span>✋ ${t('interfereBar')}</span>
@@ -565,7 +612,9 @@ function renderCombatArena(isMyTurn) {
       </div>
       <div class="progress-track"><div class="progress-fill" id="interfere-fill" style="width:${interfereProgress}%"></div></div>
     </div>
-  ` : '';
+  ` : '');
+
+  const winBlocked = !state.options.friendlyMode && combat.interferenceOpen;
 
   return `
     <div class="card-frame type-monster col-gap">
@@ -592,7 +641,7 @@ function renderCombatArena(isMyTurn) {
       ${isMyTurn ? `
         <div class="row-gap">
           ${sum.playerWins
-            ? `<button class="btn-success" id="btn-win-combat" style="flex:1;">⚔️ ${t('acceptWinBtn')}</button>`
+            ? `<button class="btn-success" id="btn-win-combat" style="flex:1;" ${winBlocked ? 'disabled' : ''}>⚔️ ${t('acceptWinBtn')}</button>`
             : `<button class="btn-danger" id="btn-run-away" style="flex:1;">🏃 ${t('runAway')}</button>
                ${combat.helperIndex === null && !combat.monsters.some(m => m.card.noHelp) ? `<button class="btn-primary" id="btn-ask-help">🤝 ${t('askHelp')}</button>` : ''}`
           }
@@ -682,6 +731,7 @@ function renderCharityPanel(isMyTurn, viewer) {
               ? `${tiedWith.length ? `שווה רמה ל-${tiedWith.join(', ')} (בין הנמוכים ביותר) — ` : 'אתה בדרגה הנמוכה ביותר — '}לפי החוקים משליכים את העודף, או משחקים/מוכרים קלפים.`
               : `${tiedWith.length ? `Tied for lowest with ${tiedWith.join(', ')} — ` : 'You are lowest Level — '}discard excess cards, or play/sell cards.`)}
       </p>
+      ${excess === 0 ? `<button class="btn-primary" id="btn-charity-end-turn">✅ ${t('endTurn')}</button>` : ''}
     </div>
   `;
 }
@@ -736,6 +786,9 @@ function renderModal() {
       } else if (state.phase === PHASES.TROUBLE_OR_LOOT && isMyTurn) {
         btns += `<button class="btn-danger" id="modal-trouble-direct">😈 ${t('lookForTrouble')}</button>`;
       }
+    } else if (c.type === CARD_TYPES.ONESHOT && inCombat && c.oneshotType === 'transferral') {
+      const others = state.players.map((p, idx) => ({ p, idx })).filter(x => x.idx !== state.currentPlayerIndex && !x.p.dead);
+      btns += others.map(x => `<button class="btn-purple btn-sm" data-transfer-target="${x.idx}">🌀 ${x.p.name}</button>`).join('');
     } else if (c.type === CARD_TYPES.ONESHOT && inCombat && (c.oneshotType === 'combat_bonus' || c.oneshotType === 'halitosis')) {
       btns += `<button class="btn-success" id="modal-play-hero">+${c.bonus} ${t('yourSide')}</button>`;
       if (!state.options.friendlyMode) {
@@ -750,6 +803,20 @@ function renderModal() {
     } else if (c.type === CARD_TYPES.ACTION && c.actionType === 'wandering_monster' && inCombat) {
       const monsters = state.players[ownerIdx].hand.filter(x => x.type === CARD_TYPES.MONSTER);
       btns += monsters.map(m => `<button class="btn-danger btn-sm" data-wm-monster="${m.uid}">👹 +${txt(m.name)}</button>`).join('');
+    } else if (c.type === CARD_TYPES.ACTION && c.actionType === 'illusion' && inCombat) {
+      const monsters = state.players[ownerIdx].hand.filter(x => x.type === CARD_TYPES.MONSTER);
+      if (monsters.length > 0) {
+        btns += monsters.map(m => `<button class="btn-danger btn-sm" data-illusion-monster="${m.uid}">👹 ${txt(m.name)}</button>`).join('');
+      } else {
+        note = settings.lang === 'he' ? 'אין מפלצת ביד להחלפה.' : 'No Monster in hand to swap.';
+      }
+    } else if (c.type === CARD_TYPES.ACTION && c.actionType === 'help_me_out_here' && inCombat && isMyTurn) {
+      const donors = state.players.map((p, idx) => ({ p, idx })).filter(x => x.idx !== ownerIdx && x.p.items.length > 0);
+      if (donors.length > 0) {
+        btns += donors.map(x => `<button class="btn-primary btn-sm" data-helpme-target="${x.idx}">🎒 ${x.p.name}</button>`).join('');
+      } else {
+        note = settings.lang === 'he' ? 'לאף שחקן אין פריט על השולחן.' : 'No other player has items.';
+      }
     } else if (c.type === CARD_TYPES.ACTION && c.actionType === 'cheat') {
       const items = state.players[ownerIdx].items;
       btns += items.map(it => `<button class="btn-primary btn-sm" data-cheat-item="${it.card.uid}">🃏 ${txt(it.card.name)}</button>`).join('');
@@ -985,13 +1052,44 @@ function bindEvents() {
   on('btn-run-away', () => { sfx.tap(); startRunAway(state); saveGame(); render(); scheduleBotIfNeeded(); });
   on('btn-ask-help', () => { modal = { type: 'help' }; render(); });
   on('btn-interfere', () => {
-    if (interfereTimer) { clearInterval(interfereTimer); interfereTimer = null; }
+    stopTimers();
+    const cur = state.players[state.currentPlayerIndex];
+    if (cur.type !== 'human') {
+      const humanIdx = state.players.findIndex(p => p.type === 'human' && !p.dead);
+      if (humanIdx !== -1) {
+        botInterferencePaused = true;
+        activeHumanViewIdx = humanIdx;
+        addLog(state, `✋ ${state.players[humanIdx].name} מתערב בקרב של ${cur.name}!`, `✋ ${state.players[humanIdx].name} is interfering in ${cur.name}'s combat!`);
+        render();
+      }
+      return;
+    }
     const otherHuman = state.players.findIndex((p, i) => i !== state.currentPlayerIndex && p.type === 'human');
     if (otherHuman !== -1) {
       activeHumanViewIdx = otherHuman;
       addLog(state, `✋ ${state.players[otherHuman].name} עצר את הקרב להתערבות!`, `✋ ${state.players[otherHuman].name} interrupted combat!`);
       render();
     }
+  });
+
+  on('btn-resume-bot', () => {
+    botInterferencePaused = false;
+    activeHumanViewIdx = null;
+    if (state.combat) {
+      state.combat.botInterferenceDone = true;
+      state.combat.interferenceOpen = false;
+    }
+    saveGame();
+    render();
+    scheduleBotIfNeeded();
+  });
+
+  on('btn-charity-end-turn', () => {
+    advanceTurn(state);
+    saveGame();
+    maybePassPhone();
+    render();
+    scheduleBotIfNeeded();
   });
 
   on('btn-ignore-golem', () => { resolveCombatNonFight(state, 'ignore_golem'); saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded(); });
@@ -1105,6 +1203,21 @@ function bindEvents() {
     });
     document.querySelectorAll('[data-wm-monster]').forEach(b => b.onclick = () => {
       playCardFromHand(state, modal.ownerIdx, modal.card.uid, { monsterUid: b.dataset.wmMonster });
+      modal = null; saveGame(); render();
+    });
+    document.querySelectorAll('[data-transfer-target]').forEach(b => b.onclick = () => {
+      const res = playCardFromHand(state, modal.ownerIdx, modal.card.uid, { targetIndex: Number(b.dataset.transferTarget) });
+      if (!res.ok && res.reasonHe) alert(settings.lang === 'he' ? res.reasonHe : res.reasonEn);
+      modal = null; saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded();
+    });
+    document.querySelectorAll('[data-illusion-monster]').forEach(b => b.onclick = () => {
+      const res = playCardFromHand(state, modal.ownerIdx, modal.card.uid, { monsterUid: b.dataset.illusionMonster });
+      if (!res.ok && res.reasonHe) alert(settings.lang === 'he' ? res.reasonHe : res.reasonEn);
+      modal = null; saveGame(); render();
+    });
+    document.querySelectorAll('[data-helpme-target]').forEach(b => b.onclick = () => {
+      const res = playCardFromHand(state, modal.ownerIdx, modal.card.uid, { targetIndex: Number(b.dataset.helpmeTarget) });
+      if (!res.ok && res.reasonHe) alert(settings.lang === 'he' ? res.reasonHe : res.reasonEn);
       modal = null; saveGame(); render();
     });
     document.querySelectorAll('[data-cheat-item]').forEach(b => b.onclick = () => {

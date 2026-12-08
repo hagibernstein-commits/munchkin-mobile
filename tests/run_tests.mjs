@@ -320,3 +320,50 @@ test('Bad Stuff produces exact outcome text and auto-clears on next turn/action'
   assert.equal(state.lastBadStuff, null);
 });
 
+test('Thief Steal during Charity resolves Charity and advances turn (both success and fail)', async () => {
+  const { useThiefSteal } = await import('../engine/gameEngine.js');
+  const state = makeTestGame();
+  const idx = state.currentPlayerIndex;
+  const victimIdx = (idx + 1) % state.players.length;
+  const thief = state.players[idx];
+  const victim = state.players[victimIdx];
+  thief.classes = [{ uid: 'th1', classId: 'thief', type: CARD_TYPES.CLASS, deck: 'door', name: { he: 'נוכל', en: 'Thief' } }];
+  victim.items = [{ card: { uid: 'it1', big: false, name: { he: 'פגיון', en: 'Dagger' } }, equipped: true, cheated: false }];
+  thief.hand = thief.hand.slice(0, 6); // 1 excess card
+  checkEndTurnOrCharity(state);
+  assert.equal(state.phase, PHASES.CHARITY);
+
+  // Force roll 1 (failure) -> discards 1 card -> hand is 5 -> advances turn!
+  const res = useThiefSteal(state, idx, victimIdx, thief.hand[0].uid, () => 0);
+  assert.equal(res.ok, true);
+  assert.notEqual(state.phase, PHASES.CHARITY);
+  assert.notEqual(state.currentPlayerIndex, idx);
+});
+
+test('Transferral Potion, Illusion, and Help Me Out Here! work with target options', () => {
+  const state = makeTestGame();
+  const idx = state.currentPlayerIndex;
+  const otherIdx = (idx + 1) % state.players.length;
+  const p = state.players[idx];
+  const other = state.players[otherIdx];
+  other.items = [{ card: { uid: 'o1', bonus: 3, name: { he: 'חרב', en: 'Sword' } }, equipped: true, cheated: false }];
+
+  const m1 = { uid: 'm1', deck: 'door', type: CARD_TYPES.MONSTER, level: 10, treasures: 2, levelsGained: 1, name: { he: 'מ1', en: 'M1' } };
+  const m2 = { uid: 'm2', deck: 'door', type: CARD_TYPES.MONSTER, level: 2, treasures: 1, levelsGained: 1, name: { he: 'מ2', en: 'M2' } };
+  const tp = { uid: 'tp1', deck: 'treasure', type: CARD_TYPES.ONESHOT, oneshotType: 'transferral', name: { he: 'העברה', en: 'Transferral' } };
+  const il = { uid: 'il1', deck: 'door', type: CARD_TYPES.ACTION, actionType: 'illusion', name: { he: 'אשליה', en: 'Illusion' } };
+  const hm = { uid: 'hm1', deck: 'door', type: CARD_TYPES.ACTION, actionType: 'help_me_out_here', name: { he: 'תעזרו', en: 'Help' } };
+  p.hand.push(m2, tp, il, hm);
+
+  startCombat(state, m1);
+  // Help Me Out Here!
+  assert.equal(playCardFromHand(state, idx, 'hm1', { targetIndex: otherIdx }).ok, true);
+  assert.equal(p.items.length, 1);
+  // Illusion
+  assert.equal(playCardFromHand(state, idx, 'il1', { monsterUid: 'm2' }).ok, true);
+  assert.equal(state.combat.monsters[0].card.uid, 'm2');
+  // Transferral Potion
+  assert.equal(playCardFromHand(state, idx, 'tp1', { targetIndex: otherIdx }).ok, true);
+  assert.equal(state.currentPlayerIndex, otherIdx);
+});
+

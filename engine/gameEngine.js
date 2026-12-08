@@ -1900,10 +1900,12 @@ export function useThiefSteal(state, thiefIndex, victimIndex, discardUid, rng = 
     stolen.equipped = false;
     thief.items.push(stolen);
     addLog(state, `🗡️ ${thief.name} הטיל ${roll} וגנב ${stolen.card.name.he} מ-${victim.name}!`, `🗡️ ${thief.name} rolled ${roll} and stole ${stolen.card.name.en}!`);
+    resolveCharityIfSatisfied(state);
     return { ok: true, success: true, roll };
   } else {
     thief.level = Math.max(1, thief.level - 1);
     addLog(state, `${thief.name} נכשל בגניבה (הטיל ${roll}) ואיבד דרגה!`, `${thief.name} failed Theft (rolled ${roll}) and lost 1 Level!`);
+    resolveCharityIfSatisfied(state);
     return { ok: true, success: false, roll };
   }
 }
