@@ -242,8 +242,30 @@ test('Bug 6: Failed Run Away records lastBadStuff with roll and monster', () => 
   startRunAway(state);
   rollRunAwayCurrent(state, Math.random, 1);
   assert.ok(state.lastBadStuff);
-  assert.ok(state.lastBadStuff.detailHe.includes('עכשיו רמה 2'));
+  assert.equal(state.lastBadStuff.detailHe, 'איבדת רמה');
+  assert.ok(state.lastRunAwayResult);
+  assert.equal(state.lastRunAwayResult.roll, 1);
+  assert.equal(state.lastRunAwayResult.escaped, false);
   assert.equal(p.level, 2);
+});
+
+test('Level 1 Bad Stuff does not show 0-level loss banner, and Curse without Armor reports No Armor', () => {
+  const state = makeTestGame();
+  const idx = state.currentPlayerIndex;
+  const p = state.players[idx];
+  p.level = 1;
+  const monster = {
+    uid: 'm1', deck: 'door', type: CARD_TYPES.MONSTER, level: 10, treasures: 1, levelsGained: 1,
+    badStuffEffect: { type: 'lose_levels', levels: 1 }, name: { he: 'מ', en: 'M' }
+  };
+  startCombat(state, monster);
+  startRunAway(state);
+  rollRunAwayCurrent(state, Math.random, 1);
+  assert.equal(state.lastBadStuff, undefined);
+
+  const curseArmor = { uid: 'ca1', deck: 'door', type: CARD_TYPES.CURSE, curseEffect: 'lose_slot', slot: 'armor', name: { he: 'איבוד שריון', en: 'Lose Armor' } };
+  applyCurse(state, idx, curseArmor, false);
+  assert.equal(state.lastBadStuff.detailHe, 'אין שריון לזרוק');
 });
 
 test('Bug 8: potion_of_confusion ID is spelled correctly', () => {

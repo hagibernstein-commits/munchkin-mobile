@@ -436,6 +436,7 @@ export function getCombatSummary(state) {
 export function listenAtDoor(state, rng = Math.random) {
   if (state.phase !== PHASES.LISTEN) return { ok: false };
   state.lastBadStuff = null;
+  state.lastRunAwayResult = null;
   const player = state.players[state.currentPlayerIndex];
   const card = drawCard(state, DECKS.DOOR, rng);
   if (card) {
@@ -450,6 +451,7 @@ export function listenAtDoor(state, rng = Math.random) {
 export function kickOpenDoor(state, useClericResurrect = false, rng = Math.random) {
   if (state.phase !== PHASES.KICK_DOOR && state.phase !== PHASES.LISTEN) return { ok: false };
   state.lastBadStuff = null;
+  state.lastRunAwayResult = null;
   const player = state.players[state.currentPlayerIndex];
 
   // Revive dead player at start of their turn
@@ -808,6 +810,16 @@ export function rollRunAwayCurrent(state, rng = Math.random, forcedRoll = null) 
   entry.resolved = true;
   entry.escaped = escaped;
 
+  state.lastRunAwayResult = {
+    playerName: player.name,
+    monsterHe: monster.name.he,
+    monsterEn: monster.name.en,
+    roll: rawRoll,
+    mod,
+    total,
+    escaped
+  };
+
   if (escaped) {
     addLog(state, `${player.name} הטיל ${rawRoll} (${mod >= 0 ? '+' : ''}${mod}) וברח מ-${monster.name.he}!`, `${player.name} rolled ${rawRoll} (${mod >= 0 ? '+' : ''}${mod}) and escaped ${monster.name.en}!`);
     if (monster.loseLevelsOnEscape && (!monster.noPursueLevel || player.level > monster.noPursueLevel)) {
@@ -821,17 +833,17 @@ export function rollRunAwayCurrent(state, rng = Math.random, forcedRoll = null) 
     }
   } else {
     const outcome = applyBadStuff(state, entry.playerIndex, monster, rng);
-    state.lastBadStuff = {
-      playerIndex: entry.playerIndex,
-      playerName: player.name,
-      monsterHe: monster.name.he,
-      monsterEn: monster.name.en,
-      detailHe: outcome.he,
-      detailEn: outcome.en
-    };
+    if (!outcome.noBanner) {
+      state.lastBadStuff = {
+        playerIndex: entry.playerIndex,
+        playerName: player.name,
+        detailHe: outcome.he,
+        detailEn: outcome.en
+      };
+    }
     addLog(state,
-      `⚠️ תוצאה רעה (${monster.name.he}): ${player.name} — ${outcome.he}`,
-      `⚠️ Bad Stuff (${monster.name.en}): ${player.name} — ${outcome.en}`
+      `⚠️ תוצאה רעה: ${player.name} — ${outcome.he}`,
+      `⚠️ Bad Stuff: ${player.name} — ${outcome.en}`
     );
   }
 
@@ -879,9 +891,15 @@ export function applyBadStuff(state, playerIndex, monster, rng = Math.random) {
   switch (eff.type) {
     case 'none':
       return { he: 'לא קרה כלום.', en: 'Nothing happened.' };
-    case 'death':
+    case 'death': {
+      const lostItems = player.items.length;
+      const lostHand = player.hand.length;
       handleDeath(state, playerIndex);
-      return { he: 'מתת! (שומר על דרגה, גזע ומקצוע)', en: 'You died! (Keep Level, Race & Class)' };
+      return {
+        he: `מתת! איבדת ${lostItems} פריטים ו-${lostHand} קלפים ביד (שמרת דרגה, גזע ומקצוע)`,
+        en: `You died! Lost ${lostItems} items and ${lostHand} hand cards (kept Level, Race & Class)`
+      };
+    }
     case 'death_unless_wizard':
       if (hasClass(player, 'wizard')) {
         const idx = player.classes.findIndex(c => c.classId === 'wizard');
@@ -892,29 +910,42 @@ export function applyBadStuff(state, playerIndex, monster, rng = Math.random) {
         revalidateEquipment(player);
         return { he: 'נזרק מקצוע: אשף', en: 'Lost Class: Wizard' };
       } else {
+        const lostItems = player.items.length;
+        const lostHand = player.hand.length;
         handleDeath(state, playerIndex);
-        return { he: 'מתת! (שומר על דרגה, גזע ומקצוע)', en: 'You died! (Keep Level, Race & Class)' };
+        return {
+          he: `מתת! איבדת ${lostItems} פריטים ו-${lostHand} קלפים ביד (שמרת דרגה, גזע ומקצוע)`,
+          en: `You died! Lost ${lostItems} items and ${lostHand} hand cards (kept Level, Race & Class)`
+        };
       }
     case 'lose_levels': {
       const amt = (eff.elfLevels && hasRace(player, 'elf')) ? eff.elfLevels : eff.levels;
       const before = player.level;
       player.level = Math.max(1, player.level - amt);
       const lost = before - player.level;
+      if (lost === 0) {
+        return { he: 'כבר ברמה 1, לא ירדה רמה', en: 'Already Level 1, no Level lost', noBanner: true };
+      }
       return lost === 1
-        ? { he: `איבדת רמה (עכשיו רמה ${player.level})`, en: `Lost 1 Level (now Level ${player.level})` }
-        : { he: `איבדת ${lost} רמות (עכשיו רמה ${player.level})`, en: `Lost ${lost} Levels (now Level ${player.level})` };
+        ? { he: 'איבדת רמה', en: 'Lost 1 Level' }
+        : { he: `איבדת ${lost} רמות`, en: `Lost ${lost} Levels` };
     }
     case 'reset_level_1':
       player.level = 1;
-      return { he: 'ירדת לרמה 1!', en: 'Reduced to Level 1!' };
+      return { he: 'ירדת לרמה 1', en: 'Reduced to Level 1' };
     case 'orcs_roll': {
       const r = rollDie(rng);
       if (r <= 2) {
+        const lostItems = player.items.length;
+        const lostHand = player.hand.length;
         handleDeath(state, playerIndex);
-        return { he: `הקובייה: ${r}, מתת!`, en: `Die: ${r}, you died!` };
+        return { he: `הקובייה: ${r}, מתת! איבדת ${lostItems} פריטים ו-${lostHand} קלפים ביד`, en: `Die: ${r}, died! Lost ${lostItems} items and ${lostHand} cards` };
       }
+      const before = player.level;
       player.level = Math.max(1, player.level - r);
-      return { he: `הקובייה: ${r}, איבדת ${r} רמות (עכשיו רמה ${player.level})`, en: `Die: ${r}, lost ${r} Levels (now Level ${player.level})` };
+      const lost = before - player.level;
+      if (lost === 0) return { he: `הקובייה: ${r}, כבר ברמה 1, לא ירדה רמה`, en: `Die: ${r}, already Level 1`, noBanner: true };
+      return { he: `הקובייה: ${r}, איבדת ${lost} רמות`, en: `Die: ${r}, lost ${lost} Levels` };
     }
     case 'lose_slot': {
       const rem = removeItemBySlot(state, player, eff.slot);
@@ -936,16 +967,24 @@ export function applyBadStuff(state, playerIndex, monster, rng = Math.random) {
     case 'lose_slot_or_level': {
       const rem = removeItemBySlot(state, player, eff.slot);
       if (rem) return { he: `נזרק: ${rem.name.he}`, en: `Discarded: ${rem.name.en}` };
+      const before = player.level;
       player.level = Math.max(1, player.level - eff.levels);
-      return { he: `אין נעליים — איבדת רמה (עכשיו רמה ${player.level})`, en: `No Footgear — lost 1 Level (now Level ${player.level})` };
+      const lost = before - player.level;
+      return lost > 0
+        ? { he: 'אין נעליים — איבדת רמה', en: 'No Footgear — lost 1 Level' }
+        : { he: 'אין נעליים, וכבר ברמה 1', en: 'No Footgear, already Level 1', noBanner: true };
     }
     case 'lose_slot_and_level': {
       const rem = removeItemBySlot(state, player, eff.slot);
+      const before = player.level;
       player.level = Math.max(1, player.level - eff.levels);
+      const lost = before - player.level;
       const sn = SLOT_NAMES[eff.slot] || { he: eff.slot, en: eff.slot };
+      const lvlHe = lost > 0 ? ', ואיבדת רמה' : '';
+      const lvlEn = lost > 0 ? ', lost 1 Level' : '';
       return rem
-        ? { he: `נזרק: ${rem.name.he}, ואיבדת רמה (עכשיו רמה ${player.level})`, en: `Discarded: ${rem.name.en}, lost 1 Level (now Level ${player.level})` }
-        : { he: `אין ${sn.he} לזרוק, איבדת רמה (עכשיו רמה ${player.level})`, en: `No ${sn.en}, lost 1 Level (now Level ${player.level})` };
+        ? { he: `נזרק: ${rem.name.he}${lvlHe}`, en: `Discarded: ${rem.name.en}${lvlEn}` }
+        : { he: `אין ${sn.he} לזרוק${lvlHe}`, en: `No ${sn.en} to discard${lvlEn}` };
     }
     case 'lose_class_or_levels':
       if (player.classes.length > 0) {
@@ -954,8 +993,11 @@ export function applyBadStuff(state, playerIndex, monster, rng = Math.random) {
         revalidateEquipment(player);
         return { he: `נזרק מקצוע: ${lostNames.map(n => n.he).join(', ')}`, en: `Lost Class: ${lostNames.map(n => n.en).join(', ')}` };
       } else {
+        const before = player.level;
         player.level = Math.max(1, player.level - eff.levels);
-        return { he: `איבדת ${eff.levels} רמות (עכשיו רמה ${player.level})`, en: `Lost ${eff.levels} Levels (now Level ${player.level})` };
+        const lost = before - player.level;
+        if (lost === 0) return { he: 'כבר ברמה 1, לא ירדה רמה', en: 'Already Level 1, no Level lost', noBanner: true };
+        return { he: `איבדת ${lost} רמות`, en: `Lost ${lost} Levels` };
       }
     case 'lose_race_and_class': {
       while (player.races.length) discardCard(state, player.races.pop());
@@ -1169,35 +1211,56 @@ export function applyCurse(state, targetIndex, curseCard, fromDoor = false) {
     return { applied: true, persistent: true };
   }
 
+  let outcome = null;
   switch (eff) {
-    case 'lose_levels':
+    case 'lose_levels': {
+      const before = target.level;
       target.level = Math.max(1, target.level - (curseCard.levels || 1));
+      const lost = before - target.level;
+      outcome = lost > 0
+        ? { he: lost === 1 ? 'איבדת רמה' : `איבדת ${lost} רמות`, en: lost === 1 ? 'Lost 1 Level' : `Lost ${lost} Levels` }
+        : { he: 'כבר ברמה 1, לא ירדה רמה', en: 'Already Level 1, no Level lost' };
       break;
+    }
     case 'change_sex':
       target.sex = target.sex === 'male' ? 'female' : 'male';
       revalidateEquipment(target);
+      outcome = { he: `המין השתנה ל-${target.sex === 'male' ? 'זכר' : 'נקבה'}`, en: `Sex changed to ${target.sex}` };
       break;
-    case 'lose_slot':
-      removeItemBySlot(state, target, curseCard.slot);
+    case 'lose_slot': {
+      const rem = removeItemBySlot(state, target, curseCard.slot);
+      const sn = SLOT_NAMES[curseCard.slot] || { he: curseCard.slot, en: curseCard.slot };
+      outcome = rem
+        ? { he: `נזרק: ${rem.name.he}`, en: `Discarded: ${rem.name.en}` }
+        : { he: `אין ${sn.he} לזרוק`, en: `No ${sn.en} to discard` };
       break;
+    }
     case 'lose_class':
       if (target.classes.length > 0) {
-        discardCard(state, target.classes.pop());
+        const old = target.classes.pop();
+        discardCard(state, old);
         if (target.classes.length === 0 && target.superMunchkin) {
           discardCard(state, target.superMunchkin);
           target.superMunchkin = null;
         }
         revalidateEquipment(target);
+        outcome = { he: `נזרק מקצוע: ${old.name.he}`, en: `Lost Class: ${old.name.en}` };
+      } else {
+        outcome = { he: 'אין מקצוע לזרוק', en: 'No Class to lose' };
       }
       break;
     case 'lose_race':
       if (target.races.length > 0) {
-        discardCard(state, target.races.pop());
+        const old = target.races.pop();
+        discardCard(state, old);
         if (target.races.length === 0 && target.halfBreed) {
           discardCard(state, target.halfBreed);
           target.halfBreed = null;
         }
         revalidateEquipment(target);
+        outcome = { he: `נזרק גזע: ${old.name.he} (חזרת לאדם)`, en: `Lost Race: ${old.name.en} (now Human)` };
+      } else {
+        outcome = { he: 'אין גזע לזרוק', en: 'No Race to lose' };
       }
       break;
     case 'change_class':
@@ -1284,8 +1347,17 @@ export function applyCurse(state, targetIndex, curseCard, fromDoor = false) {
       break;
     }
   }
+  if (outcome) {
+    state.lastBadStuff = {
+      playerIndex: targetIndex,
+      playerName: target.name,
+      detailHe: outcome.he,
+      detailEn: outcome.en
+    };
+    addLog(state, `🔮 ${target.name}: ${outcome.he}`, `🔮 ${target.name}: ${outcome.en}`);
+  }
   discardCard(state, curseCard);
-  return { applied: true };
+  return { applied: true, outcome };
 }
 
 export function playDivineIntervention(state, card) {

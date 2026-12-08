@@ -259,11 +259,11 @@ let setupConfig = {
   friendlyMode: false,
   players: [
     { name: 'גיבור 1', color: '#e11d48', type: 'human', sex: 'male' },
-    { name: 'בוט בינוני', color: '#2563eb', type: 'medium', sex: 'female' },
-    { name: 'בוט קל', color: '#16a34a', type: 'easy', sex: 'male' },
-    { name: 'שחקן 4', color: '#d97706', type: 'medium', sex: 'female' },
-    { name: 'שחקן 5', color: '#9333ea', type: 'hard', sex: 'male' },
-    { name: 'שחקן 6', color: '#0891b2', type: 'easy', sex: 'female' }
+    { name: 'בוט בינוני 2', color: '#2563eb', type: 'medium', sex: 'female' },
+    { name: 'בוט קל 3', color: '#16a34a', type: 'easy', sex: 'male' },
+    { name: 'בוט בינוני 4', color: '#d97706', type: 'medium', sex: 'female' },
+    { name: 'בוט קשה 5', color: '#9333ea', type: 'hard', sex: 'male' },
+    { name: 'בוט קל 6', color: '#0891b2', type: 'easy', sex: 'female' }
   ]
 };
 
@@ -409,6 +409,16 @@ function renderGame() {
     [PHASES.LOOT_BODY]: t('phaseLootBody')
   }[state.phase] || '';
 
+  const runAwayBannerHtml = state.lastRunAwayResult ? `
+    <div class="panel" style="background:${state.lastRunAwayResult.escaped ? '#dcfce7' : '#fef3c7'}; border-color:${state.lastRunAwayResult.escaped ? 'var(--green)' : 'var(--gold)'}; padding:8px 10px;">
+      <div style="font-weight:800;">
+        🎲 ${state.lastRunAwayResult.playerName}: ${settings.lang === 'he'
+          ? `הטיל ${state.lastRunAwayResult.roll}${state.lastRunAwayResult.mod ? ` (${state.lastRunAwayResult.mod >= 0 ? '+' : ''}${state.lastRunAwayResult.mod})` : ''} — ${state.lastRunAwayResult.escaped ? 'ברחת!' : 'נכשלת!'}`
+          : `Rolled ${state.lastRunAwayResult.roll}${state.lastRunAwayResult.mod ? ` (${state.lastRunAwayResult.mod >= 0 ? '+' : ''}${state.lastRunAwayResult.mod})` : ''} — ${state.lastRunAwayResult.escaped ? 'Escaped!' : 'Failed!'}`}
+      </div>
+    </div>
+  ` : '';
+
   const badStuffHtml = state.lastBadStuff ? `
     <div class="panel" style="background:#fee2e2; border-color:var(--crimson); padding:8px 10px;">
       <div style="display:flex; justify-content:space-between; align-items:center; font-weight:800; color:var(--crimson);">
@@ -468,6 +478,7 @@ function renderGame() {
         <span>${cur.name}: ${phaseLabel}</span>
         <button class="btn-sm" id="btn-hint" style="min-height:30px; padding:2px 8px;">💡 ${t('hintBtn')} (${hintsRemaining})</button>
       </div>
+      ${runAwayBannerHtml}
       ${badStuffHtml}
       ${centerHtml}
       <div class="panel" style="padding:8px 10px;">
@@ -613,7 +624,7 @@ function renderRunAwayPanel() {
   return `
     <div class="panel col-gap" style="text-align:center;">
       <h3 style="margin:0;">🏃 ${runner.name} vs ${txt(monster.name)}</h3>
-      <div class="die-box die-rolling">${state.lastDieRoll || '🎲'}</div>
+      <div class="die-box">🎲</div>
       <div class="text-muted">${settings.lang === 'he' ? `בונוס בריחה: ${mod >= 0 ? '+' : ''}${mod} (צריך 5+)` : `Run Away mod: ${mod >= 0 ? '+' : ''}${mod} (need 5+)`}</div>
       ${runner.type === 'human' ? `
         <button class="btn-danger" id="btn-roll-escape">🎲 ${t('rollDie')}</button>
@@ -655,6 +666,9 @@ function renderCharityPanel(isMyTurn, viewer) {
   const recipients = getCharityRecipients(state.currentPlayerIndex);
   const recNames = recipients.map(x => x.p.name).join(', ');
   const recLvl = recipients[0]?.p.level;
+  const tiedWith = state.players
+    .filter((p, i) => i !== state.currentPlayerIndex && !p.dead && p.level === viewer.level)
+    .map(p => p.name);
 
   return `
     <div class="panel col-gap">
@@ -665,8 +679,8 @@ function renderCharityPanel(isMyTurn, viewer) {
               ? `הקש על קלף ביד כדי למסור לדרגה הנמוכה ביותר (${recNames}, דרגה ${recLvl}), או שחק/מכור קלפים.`
               : `Tap a card to give to lowest Level (${recNames}, Lv ${recLvl}), or play/sell cards.`)
           : (settings.lang === 'he'
-              ? 'אתה בדרגה הנמוכה ביותר — הקש על קלף ביד להשלכה, או שחק/מכור קלפים.'
-              : 'You are lowest Level — tap a card to discard, or play/sell cards.')}
+              ? `${tiedWith.length ? `שווה רמה ל-${tiedWith.join(', ')} (בין הנמוכים ביותר) — ` : 'אתה בדרגה הנמוכה ביותר — '}לפי החוקים משליכים את העודף, או משחקים/מוכרים קלפים.`
+              : `${tiedWith.length ? `Tied for lowest with ${tiedWith.join(', ')} — ` : 'You are lowest Level — '}discard excess cards, or play/sell cards.`)}
       </p>
     </div>
   `;
@@ -792,18 +806,19 @@ function renderModal() {
     ];
     let sum = 0;
     for (const c of sellables) if (sellSelection.has(c.uid)) sum += c.value || 0;
+    const unit = settings.lang === 'he' ? 'זהב' : 'GP';
     return `
       <div class="modal-backdrop" id="modal-bg">
         <div class="modal-sheet">
           <h3 style="margin:0;">💰 ${t('sellItem')}</h3>
-          <div class="text-muted">${t('goldTotal')}: ${sum} GP (1,000 = +1 ${t('level')})</div>
+          <div class="text-muted">${t('goldTotal')}: ${sum} ${unit} (1,000 = +1 ${t('level')})</div>
           <div class="col-gap">
             ${sellables.map(c => `
               <label style="display:flex; justify-content:space-between; padding:6px; border:1.5px solid var(--border); border-radius:8px;">
                 <span><input type="checkbox" class="sell-chk" value="${c.uid}" ${sellSelection.has(c.uid) ? 'checked' : ''} /> ${txt(c.name)}</span>
-                <strong>${c.value}G</strong>
+                <strong>${c.value} ${unit}</strong>
               </label>
-            `).join('') || `<div class="text-muted">No sellable items</div>`}
+            `).join('') || `<div class="text-muted">${settings.lang === 'he' ? 'אין פריטים למכירה' : 'No sellable items'}</div>`}
           </div>
           <button class="btn-success" id="modal-confirm-sell" ${sum < 1000 ? 'disabled' : ''}>${t('sellSelected')}</button>
           <button id="modal-close">${t('close')}</button>

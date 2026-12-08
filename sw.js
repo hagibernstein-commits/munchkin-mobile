@@ -1,4 +1,4 @@
-const CACHE_NAME = 'munchkin-mobile-v3';
+const CACHE_NAME = 'munchkin-mobile-v4';
 const ASSETS = [
   './',
   './index.html',
