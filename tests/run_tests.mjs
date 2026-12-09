@@ -417,3 +417,43 @@ test('Charity: giving 1 card then using another card (Curse or Item) ends turn c
   assert.equal(state.currentPlayerIndex, nextIdx);
 });
 
+
+// Human hand visibility during bot battles (ui/viewState.js)
+import { getViewerIndex, canHumanAct } from '../ui/viewState.js';
+
+function makeBotGame() {
+  return createGame({
+    players: [
+      { name: 'Human', type: 'human', sex: 'male' },
+      { name: 'Bot1', type: 'medium', sex: 'male' },
+      { name: 'Bot2', type: 'easy', sex: 'female' }
+    ],
+    targetLevel: 10
+  });
+}
+
+test('Viewer during a bot turn is the living human, not the bot (hand stays visible)', () => {
+  const state = makeBotGame();
+  state.currentPlayerIndex = 1; // Bot1's turn
+  assert.equal(getViewerIndex(state, null), 0, 'human hand should be shown during bot turn');
+  assert.equal(canHumanAct(state, false), false, 'cards must not be playable before pressing Interfere');
+  assert.equal(canHumanAct(state, true), true, 'cards become playable while interfering');
+});
+
+test('Viewer honors an explicit human view (own turn / interference)', () => {
+  const state = makeBotGame();
+  state.currentPlayerIndex = 1;
+  assert.equal(getViewerIndex(state, 0), 0);
+  // Own turn: viewer is the human and acting is allowed
+  state.currentPlayerIndex = 0;
+  assert.equal(getViewerIndex(state, 0), 0);
+  assert.equal(canHumanAct(state, false), true);
+});
+
+test('Viewer falls back to the bot as hidden cards when no living human exists', () => {
+  const state = makeBotGame();
+  state.players[0].dead = true;
+  state.currentPlayerIndex = 1;
+  assert.equal(getViewerIndex(state, null), 1, 'no living human -> show current (bot) player hidden');
+  assert.equal(canHumanAct(state, false), false);
+});
