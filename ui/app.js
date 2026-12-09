@@ -209,7 +209,7 @@ function maybePassPhone() {
   }
   const cur = state.players[state.currentPlayerIndex];
   if (cur.type !== 'human') {
-    activeHumanViewIdx = null;
+    if (!botInterferencePaused) activeHumanViewIdx = null;
     screen = 'game';
     return;
   }
@@ -1176,19 +1176,19 @@ function bindEvents() {
     on('modal-play-card', () => {
       const res = playCardFromHand(state, modal.ownerIdx, modal.card.uid);
       if (!res.ok) alert(settings.lang === 'he' ? res.reasonHe : res.reasonEn);
-      modal = null; saveGame(); render(); scheduleBotIfNeeded();
+      modal = null; saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded();
     });
     on('modal-play-hero', () => {
       playCardFromHand(state, modal.ownerIdx, modal.card.uid, { side: 'player' });
-      modal = null; saveGame(); render(); scheduleBotIfNeeded();
+      modal = null; saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded();
     });
     on('modal-play-monster', () => {
       playCardFromHand(state, modal.ownerIdx, modal.card.uid, { side: 'monster' });
-      modal = null; saveGame(); render(); scheduleBotIfNeeded();
+      modal = null; saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded();
     });
     on('modal-trouble-direct', () => {
       lookForTrouble(state, modal.card.uid);
-      modal = null; saveGame(); render(); scheduleBotIfNeeded();
+      modal = null; saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded();
     });
     on('modal-charity-give', () => {
       charityGiveCard(state, modal.card.uid, modal._charityTarget);
@@ -1200,12 +1200,13 @@ function bindEvents() {
     });
     document.querySelectorAll('[data-curse-target]').forEach(b => b.onclick = () => {
       sfx.curse();
-      playCardFromHand(state, modal.ownerIdx, modal.card.uid, { targetIndex: Number(b.dataset.curseTarget) });
-      modal = null; saveGame(); render();
+      const res = playCardFromHand(state, modal.ownerIdx, modal.card.uid, { targetIndex: Number(b.dataset.curseTarget) });
+      if (!res.ok && res.reasonHe) alert(settings.lang === 'he' ? res.reasonHe : res.reasonEn);
+      modal = null; saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded();
     });
     document.querySelectorAll('[data-wm-monster]').forEach(b => b.onclick = () => {
       playCardFromHand(state, modal.ownerIdx, modal.card.uid, { monsterUid: b.dataset.wmMonster });
-      modal = null; saveGame(); render();
+      modal = null; saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded();
     });
     document.querySelectorAll('[data-transfer-target]').forEach(b => b.onclick = () => {
       const res = playCardFromHand(state, modal.ownerIdx, modal.card.uid, { targetIndex: Number(b.dataset.transferTarget) });
@@ -1215,20 +1216,22 @@ function bindEvents() {
     document.querySelectorAll('[data-illusion-monster]').forEach(b => b.onclick = () => {
       const res = playCardFromHand(state, modal.ownerIdx, modal.card.uid, { monsterUid: b.dataset.illusionMonster });
       if (!res.ok && res.reasonHe) alert(settings.lang === 'he' ? res.reasonHe : res.reasonEn);
-      modal = null; saveGame(); render();
+      modal = null; saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded();
     });
     document.querySelectorAll('[data-helpme-target]').forEach(b => b.onclick = () => {
       const res = playCardFromHand(state, modal.ownerIdx, modal.card.uid, { targetIndex: Number(b.dataset.helpmeTarget) });
       if (!res.ok && res.reasonHe) alert(settings.lang === 'he' ? res.reasonHe : res.reasonEn);
-      modal = null; saveGame(); render();
+      modal = null; saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded();
     });
     document.querySelectorAll('[data-cheat-item]').forEach(b => b.onclick = () => {
-      playCardFromHand(state, modal.ownerIdx, modal.card.uid, { itemUid: b.dataset.cheatItem });
-      modal = null; saveGame(); render();
+      const res = playCardFromHand(state, modal.ownerIdx, modal.card.uid, { itemUid: b.dataset.cheatItem });
+      if (!res.ok && res.reasonHe) alert(settings.lang === 'he' ? res.reasonHe : res.reasonEn);
+      modal = null; saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded();
     });
     document.querySelectorAll('[data-steal-lvl]').forEach(b => b.onclick = () => {
-      playCardFromHand(state, modal.ownerIdx, modal.card.uid, { targetIndex: Number(b.dataset.stealLvl) });
-      modal = null; saveGame(); render();
+      const res = playCardFromHand(state, modal.ownerIdx, modal.card.uid, { targetIndex: Number(b.dataset.stealLvl) });
+      if (!res.ok && res.reasonHe) alert(settings.lang === 'he' ? res.reasonHe : res.reasonEn);
+      modal = null; saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded();
     });
     document.querySelectorAll('[data-trouble-uid]').forEach(b => b.onclick = () => {
       lookForTrouble(state, b.dataset.troubleUid);
@@ -1260,14 +1263,14 @@ function bindEvents() {
       const res = sellItemsForLevels(state, state.currentPlayerIndex, [...sellSelection]);
       if (!res.ok) alert(settings.lang === 'he' ? res.reasonHe : res.reasonEn);
       else sfx.win();
-      modal = null; saveGame(); render();
+      modal = null; saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded();
     });
     on('modal-thief-steal', () => {
       const cur = state.players[state.currentPlayerIndex];
       if (cur.hand[0]) {
         useThiefSteal(state, state.currentPlayerIndex, modal.idx, cur.hand[0].uid);
       }
-      modal = null; saveGame(); render();
+      modal = null; saveGame(); maybePassPhone(); render(); scheduleBotIfNeeded();
     });
   }
 }

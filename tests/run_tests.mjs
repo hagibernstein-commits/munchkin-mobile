@@ -386,3 +386,34 @@ test('Single human + up to 5 bots (6 players total) initializes cleanly', () => 
   assert.ok(state.players.every(p => p.hand.length === 8));
 });
 
+test('Charity: giving 1 card then using another card (Curse or Item) ends turn cleanly', () => {
+  const state = makeTestGame();
+  const idx = state.currentPlayerIndex;
+  const nextIdx = (idx + 1) % state.players.length;
+  const p = state.players[idx];
+  p.level = 3;
+  state.players[nextIdx].level = 1;
+  p.hand = [
+    { uid: 'i1', id: 'helm_of_courage', deck: 'treasure', type: CARD_TYPES.ITEM, bonus: 1, slot: 'headgear', name: { he: 'קסדה', en: 'Helm' } },
+    { uid: 'cu1', id: 'curse_lose_level', deck: 'door', type: CARD_TYPES.CURSE, curseEffect: 'lose_levels', levels: 1, name: { he: 'קללה', en: 'Curse' } },
+    { uid: 'd1', id: 'd1', deck: 'door', type: CARD_TYPES.MONSTER, level: 1, treasures: 1, name: { he: 'מ', en: 'M' } },
+    { uid: 'd2', id: 'd2', deck: 'door', type: CARD_TYPES.MONSTER, level: 1, treasures: 1, name: { he: 'מ', en: 'M' } },
+    { uid: 'd3', id: 'd3', deck: 'door', type: CARD_TYPES.MONSTER, level: 1, treasures: 1, name: { he: 'מ', en: 'M' } },
+    { uid: 'd4', id: 'd4', deck: 'door', type: CARD_TYPES.MONSTER, level: 1, treasures: 1, name: { he: 'מ', en: 'M' } },
+    { uid: 'd5', id: 'd5', deck: 'door', type: CARD_TYPES.MONSTER, level: 1, treasures: 1, name: { he: 'מ', en: 'M' } }
+  ];
+  checkEndTurnOrCharity(state);
+  assert.equal(state.phase, PHASES.CHARITY);
+
+  // Give 1 item in Charity (7 -> 6)
+  charityGiveCard(state, 'i1', nextIdx);
+  assert.equal(state.phase, PHASES.CHARITY);
+  assert.equal(p.hand.length, 6);
+
+  // Use Curse card (6 -> 5 <= limit) -> must end turn and advance to next player!
+  const res = playCardFromHand(state, idx, 'cu1', { targetIndex: nextIdx });
+  assert.equal(res.ok, true);
+  assert.notEqual(state.phase, PHASES.CHARITY);
+  assert.equal(state.currentPlayerIndex, nextIdx);
+});
+
