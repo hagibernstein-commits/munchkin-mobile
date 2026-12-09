@@ -36,6 +36,7 @@ import {
 import { runBotStep, evaluateBotHelpOffer, botInterfereCheck } from '../ai/bot.js';
 import { getCardSvg } from './art.js';
 import { sfx, setMuted, isMuted } from './sound.js';
+import { getViewerIndex, canHumanAct } from './viewState.js';
 
 const SAVE_KEY = 'munchkin_mobile_save_v1';
 const SETTINGS_KEY = 'munchkin_mobile_settings_v1';
@@ -406,11 +407,11 @@ function renderGame() {
   if (state.phase === PHASES.GAME_OVER) return renderGameOver();
 
   const cur = state.players[state.currentPlayerIndex];
-  const isBotTurn = cur.type !== 'human' && activeHumanViewIdx === null;
-  const viewIdx = activeHumanViewIdx !== null && state.players[activeHumanViewIdx]?.type === 'human'
-    ? activeHumanViewIdx
-    : state.currentPlayerIndex;
+  // The human always sees their own hand at the bottom, even during bot battles.
+  const viewIdx = getViewerIndex(state, activeHumanViewIdx);
   const viewer = state.players[viewIdx];
+  const canAct = canHumanAct(state, botInterferencePaused);
+  const viewerIsBot = viewer.type !== 'human';
   const isMyTurn = viewIdx === state.currentPlayerIndex && cur.type === 'human';
 
   // Top player strip
@@ -478,21 +479,22 @@ function renderGame() {
   // Viewer gear strip
   const gearHtml = viewer.items.length
     ? viewer.items.map(it => `
-        <span class="gear-pill ${it.equipped ? 'equipped' : 'unequipped'}" ${!isBotTurn ? `data-gear-uid="${it.card.uid}"` : ''}>
+        <span class="gear-pill ${it.equipped ? 'equipped' : 'unequipped'}" ${canAct ? `data-gear-uid="${it.card.uid}"` : ''}>
           ${it.equipped ? '✅' : '🎒'} ${txt(it.card.name)} ${it.card.bonus ? `+${it.card.bonus}` : ''}
         </span>
       `).join('')
     : `<span class="text-muted">${settings.lang === 'he' ? 'אין פריטים על השולחן' : 'No items on table'}</span>`;
 
-  // Viewer hand (never leak bot hand!)
-  const handHtml = isBotTurn
+  // Viewer hand (never leak bot hand!). The human's own cards stay visible during
+  // bot battles, but are tappable only when acting is allowed (own turn / interfering).
+  const handHtml = viewerIsBot
     ? viewer.hand.map(() => `
         <div class="hand-card" style="background:repeating-linear-gradient(45deg,#3e2723,#3e2723 8px,#5d4037 8px,#5d4037 16px); color:#fef3c7; align-items:center; justify-content:center; cursor:default;">
           <div style="font-size:1.6rem;">🃏</div>
         </div>
       `).join('')
     : viewer.hand.map(c => `
-        <div class="hand-card type-${c.type}" data-hand-uid="${c.uid}">
+        <div class="hand-card type-${c.type}" ${canAct ? `data-hand-uid="${c.uid}"` : ''}>
           <div class="hand-card-title">${txt(c.name)}</div>
           <div style="width:42px; margin:2px auto;">${getCardSvg(c.art, c.type)}</div>
           <div class="hand-card-meta">${c.type === 'monster' ? `Lv ${c.level}` : c.bonus ? `+${c.bonus}` : c.value ? `${c.value}G` : ''}</div>
@@ -523,8 +525,8 @@ function renderGame() {
     </div>
     <div class="hand-section">
       <div style="display:flex; justify-content:space-between; align-items:center; font-weight:800; font-size:0.85rem;">
-        <span>🃏 ${viewer.name} — ${settings.lang === 'he' ? (isBotTurn ? 'יד נסתרת' : 'קלפים ביד') : (isBotTurn ? 'Hidden Hand' : 'Hand')} (${viewer.hand.length}/${getHandLimit(viewer)})</span>
-        ${!isBotTurn ? `<button class="btn-sm" id="btn-sell-mode">💰 ${t('sellItem')}</button>` : ''}
+        <span>🃏 ${viewer.name} — ${settings.lang === 'he' ? (viewerIsBot ? 'יד נסתרת' : 'קלפים ביד') : (viewerIsBot ? 'Hidden Hand' : 'Hand')} (${viewer.hand.length}/${getHandLimit(viewer)})</span>
+        ${canAct && cur.type === 'human' ? `<button class="btn-sm" id="btn-sell-mode">💰 ${t('sellItem')}</button>` : ''}
       </div>
       <div class="hand-scroll">${handHtml}</div>
     </div>
@@ -728,7 +730,7 @@ function renderCharityPanel(isMyTurn, viewer) {
               ? `${tiedWith.length ? `שווה רמה ל-${tiedWith.join(', ')} (בין הנמוכים ביותר) — ` : 'אתה בדרגה הנמוכה ביותר — '}לפי החוקים משליכים את העודף, או משחקים/מוכרים קלפים.`
               : `${tiedWith.length ? `Tied for lowest with ${tiedWith.join(', ')} — ` : 'You are lowest Level — '}discard excess cards, or play/sell cards.`)}
       </p>
-      ${excess === 0 ? `<button class="btn-primary" id="btn-charity-end-turn">✅ ${t('endTurn')}</button>` : ''}
+      ${isMyTurn && excess === 0 ? `<button class="btn-primary" id="btn-charity-end-turn">✅ ${t('endTurn')}</button>` : ''}
     </div>
   `;
 }
