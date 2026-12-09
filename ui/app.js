@@ -210,17 +210,11 @@ function maybePassPhone() {
   const cur = state.players[state.currentPlayerIndex];
   if (cur.type !== 'human') {
     activeHumanViewIdx = null;
-    acknowledgedHumanIdx = null;
     screen = 'game';
     return;
   }
-  if (acknowledgedHumanIdx !== state.currentPlayerIndex) {
-    activeHumanViewIdx = null;
-    screen = 'pass';
-  } else {
-    activeHumanViewIdx = state.currentPlayerIndex;
-    screen = 'game';
-  }
+  activeHumanViewIdx = state.currentPlayerIndex;
+  screen = 'game';
 }
 
 // ================= RENDERING =================
@@ -312,18 +306,21 @@ function renderSetup() {
           <option value="female" ${p.sex === 'female' ? 'selected' : ''}>${t('female')}</option>
         </select>
       </div>
-      <select class="setup-type" data-idx="${i}" style="padding:6px; border-radius:8px; border:2px solid var(--border); font-weight:700;">
-        <option value="human" ${p.type === 'human' ? 'selected' : ''}>👤 ${t('human')}</option>
-        <option value="easy" ${p.type === 'easy' ? 'selected' : ''}>🤖 ${t('botEasy')}</option>
-        <option value="medium" ${p.type === 'medium' ? 'selected' : ''}>🤖 ${t('botMed')}</option>
-        <option value="hard" ${p.type === 'hard' ? 'selected' : ''}>🤖 ${t('botHard')}</option>
-      </select>
+      ${i === 0
+        ? `<div style="padding:6px 8px; border-radius:8px; background:var(--gold-light); border:1.5px solid var(--gold); font-weight:700; font-size:0.88rem;">👤 ${t('human')}</div>`
+        : `<select class="setup-type" data-idx="${i}" style="padding:6px; border-radius:8px; border:2px solid var(--border); font-weight:700;">
+             <option value="easy" ${p.type === 'easy' ? 'selected' : ''}>🤖 ${t('botEasy')}</option>
+             <option value="medium" ${p.type === 'medium' ? 'selected' : ''}>🤖 ${t('botMed')}</option>
+             <option value="hard" ${p.type === 'hard' ? 'selected' : ''}>🤖 ${t('botHard')}</option>
+           </select>`
+      }
     </div>
   `).join('');
 
   return `
     <div class="stage">
       <div class="panel col-gap">
+        <div style="font-weight:800; color:var(--blue);">${settings.lang === 'he' ? '👤 שחקן אחד מול המחשב (עד 6 שחקנים)' : '👤 1 Human vs. AI Bots (up to 6 players)'}</div>
         <label style="font-weight:800;">${t('playersCount')}: ${setupConfig.count} ${setupConfig.count === 2 ? `<span style="color:var(--crimson); font-size:0.8rem;">(${t('twoPlayersNote')})</span>` : ''}</label>
         <div class="row-gap">
           ${[2, 3, 4, 5, 6].map(n => `<button class="btn-sm ${setupConfig.count === n ? 'btn-primary' : ''}" data-pcount="${n}">${n}</button>`).join('')}
@@ -607,8 +604,8 @@ function renderCombatArena(isMyTurn) {
   ` : (showInterfereBar ? `
     <div class="interfere-bar">
       <div style="display:flex; justify-content:space-between; align-items:center; font-weight:800; font-size:0.85rem;">
-        <span>✋ ${t('interfereBar')}</span>
-        <button class="btn-danger btn-sm" id="btn-interfere">${t('interfereBtn')}</button>
+        <span>${isBotCombat ? `✋ ${t('interfereBar')}` : `🤖 ${settings.lang === 'he' ? 'בודק תגובת בוטים...' : 'Checking bot interference...'}`}</span>
+        ${isBotCombat ? `<button class="btn-danger btn-sm" id="btn-interfere">${t('interfereBtn')}</button>` : ''}
       </div>
       <div class="progress-track"><div class="progress-fill" id="interfere-fill" style="width:${interfereProgress}%"></div></div>
     </div>
@@ -993,8 +990,13 @@ function bindEvents() {
   on('btn-start-match', () => {
     sfx.win();
     acknowledgedHumanIdx = null;
+    botInterferencePaused = false;
+    const matchPlayers = setupConfig.players.slice(0, setupConfig.count).map((p, idx) => ({
+      ...p,
+      type: idx === 0 ? 'human' : (p.type === 'human' ? 'medium' : p.type)
+    }));
     state = createGame({
-      players: setupConfig.players.slice(0, setupConfig.count),
+      players: matchPlayers,
       targetLevel: setupConfig.targetLevel,
       listenAtDoor: setupConfig.listenAtDoor,
       sharedVictory: setupConfig.sharedVictory,

@@ -315,7 +315,8 @@ test('Bad Stuff produces exact outcome text and auto-clears on next turn/action'
   rollRunAwayCurrent(state, Math.random, 1);
   // Note: finishRunAway calls advanceTurn when hand <= 5, which auto-clears lastBadStuff on new turn!
   // So test applyBadStuff directly + kickOpenDoor auto-clear:
-  state.lastBadStuff = { playerName: p.name, detailHe: 'איבדת רמה (עכשיו רמה 2)', detailEn: 'Lost 1 Level (now Level 2)' };
+  state.lastBadStuff = { playerName: p.name, detailHe: 'איבדת רמה', detailEn: 'Lost 1 Level' };
+  state.doorDeck.push({ uid: 'det1', deck: 'door', type: CARD_TYPES.RACE, raceId: 'elf', name: { he: 'אלף', en: 'Elf' } });
   kickOpenDoor(state);
   assert.equal(state.lastBadStuff, null);
 });
@@ -365,5 +366,23 @@ test('Transferral Potion, Illusion, and Help Me Out Here! work with target optio
   // Transferral Potion
   assert.equal(playCardFromHand(state, idx, 'tp1', { targetIndex: otherIdx }).ok, true);
   assert.equal(state.currentPlayerIndex, otherIdx);
+});
+
+test('Single human + up to 5 bots (6 players total) initializes cleanly', () => {
+  const state = createGame({
+    players: [
+      { name: 'גיבור 1', type: 'human', sex: 'male' },
+      { name: 'בוט קל 2', type: 'easy', sex: 'female' },
+      { name: 'בוט בינוני 3', type: 'medium', sex: 'male' },
+      { name: 'בוט קשה 4', type: 'hard', sex: 'female' },
+      { name: 'בוט קל 5', type: 'easy', sex: 'male' },
+      { name: 'בוט בינוני 6', type: 'medium', sex: 'female' }
+    ],
+    targetLevel: 10
+  });
+  assert.equal(state.players.length, 6);
+  assert.equal(state.players.filter(p => p.type === 'human').length, 1);
+  assert.equal(state.players.filter(p => p.type !== 'human').length, 5);
+  assert.ok(state.players.every(p => p.hand.length === 8));
 });
 
